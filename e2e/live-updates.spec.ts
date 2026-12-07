@@ -73,7 +73,7 @@ test('une réponse apparaît chez les autres en moins de cinq secondes, sans rec
   await dayButton(viewer, day).focus();
   await expect(viewer.getByRole('tooltip')).toBeVisible();
 
-  // La liste « Qui est disponible ? » dit la même chose.
+  // La liste « Meilleures dates » dit la même chose.
   await expect(viewer.getByTestId('disponibilites')).toContainText('Léa');
 
   await viewerContext.close();
@@ -197,6 +197,25 @@ test('les jours vont du plus voté au moins voté, et les plus votés portent un
   await expect(badge(late)).toHaveAttribute('data-badge', 'leading');
   await expect(badge(early)).toHaveAttribute('data-badge', 'vote');
   await expect(dayButton(page, middle)).toHaveAccessibleName(/le plus choisi/);
+});
+
+test('au-delà de cinq jours votés, les autres dates sont repliées et se déplient (décision 049)', async ({ page }) => {
+  const days = [3, 4, 5, 6, 7, 8, 9].map(dayFromToday);
+  const publicId = await createPoll(days);
+  // Deux votes sur le dernier jour : il passe en tête ; les deux plus tardifs des autres sont repliés.
+  await seedResponses(publicId, ['Ana', 'Bob'], days[6]!);
+  for (const [index, day] of days.slice(0, 6).entries()) await seedResponses(publicId, [`Invité ${index + 1}`], day);
+
+  await page.goto(`/s/${publicId}`);
+  const rows = page.getByTestId('disponibilites').locator('li');
+  await expect(rows).toHaveCount(7);
+  await expect(rows.nth(0)).toContainText('Ana, Bob');
+  await expect(rows.nth(4)).toBeVisible();
+  await expect(rows.nth(5)).toBeHidden();
+
+  await page.getByText('Voir les 2 autres dates').click();
+  await expect(rows.nth(5)).toBeVisible();
+  await expect(rows.nth(6)).toContainText('Invité 6');
 });
 
 test('le compteur de participants suit réponses et retraits chez les autres, sans recharger (spécification 002)', async ({

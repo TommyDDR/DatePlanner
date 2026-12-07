@@ -87,6 +87,10 @@ export const POLL_LIMITS = {
   maxDays: 366,
   /** Au-delà, la liste des votants d'un jour se résume en « et N autres ». */
   votersShown: 20,
+  /** « Meilleures dates » : les jours montrés d'emblée, les autres repliés (décision 049). */
+  bestDaysShown: 5,
+  /** « Meilleures dates » : les votants nommés sur la ligne d'un jour. */
+  listVotersShown: 8,
 } as const;
 
 /**

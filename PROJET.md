@@ -20,6 +20,8 @@ dans `specs/001-date-poll/`.
 - **Résultats avant le vote** (décision 048, FR-049) : option du sondage,
   activée par défaut ; désactivée, qui n'a pas encore répondu ne voit pas les
   votes des autres tant que le sondage accepte des réponses.
+- **Meilleures dates** (décision 049) : la liste sous le calendrier montre
+  les cinq jours les plus votés, les autres repliés.
 - **Administration** (décision 042) : compte déclaré dans `ADMIN_EMAILS`,
   menu « Administration », liste des utilisateurs avec suppression d'un compte
   et de ses sondages, liste complète des sondages paginée, triée et filtrée.
