@@ -23,6 +23,8 @@ export type PollView = {
   notifyOwner: boolean;
   /** Le créateur peut retenir plusieurs dates (décision 039). */
   multipleRetainedDays: boolean;
+  /** Les votes des autres se voient avant d'avoir répondu (décision 048). */
+  resultsBeforeVote: boolean;
   createdAt: Date;
   /** La version de ce qu'affiche la page (décision 034). */
   activityAt: Date;
@@ -201,6 +203,7 @@ export async function getPollByPublicId(publicId: string): Promise<PollView | nu
     requireAccount: poll.requireAccount,
     notifyOwner: poll.notifyOwner,
     multipleRetainedDays: poll.multipleRetainedDays,
+    resultsBeforeVote: poll.resultsBeforeVote,
     createdAt: poll.createdAt,
     activityAt: poll.activityAt,
     days: poll.days.map((d) => dayFromDate(d.day)),

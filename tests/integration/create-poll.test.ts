@@ -63,6 +63,7 @@ describe('createPollAction', () => {
       requireAccount: false,
       notifyOwner: true,
       multipleRetainedDays: false,
+      resultsBeforeVote: false,
     });
     expect(poll.days.map((d) => d.day.toISOString().slice(0, 10))).toEqual([dayFromToday(1), dayFromToday(3)]);
     expect(Math.abs(poll.ownerDigestCursor.getTime() - poll.createdAt.getTime())).toBeLessThan(5000);
@@ -78,6 +79,12 @@ describe('createPollAction', () => {
     await signIn();
     await submit({ title: 'Stage', days: [dayFromToday(2)], multipleRetainedDays: 'on' });
     expect(await prisma.poll.findFirstOrThrow()).toMatchObject({ multipleRetainedDays: true });
+  });
+
+  it('enregistre l’option « résultats visibles avant d’avoir voté »', async () => {
+    await signIn();
+    await submit({ title: 'Vote', days: [dayFromToday(2)], resultsBeforeVote: 'on' });
+    expect(await prisma.poll.findFirstOrThrow()).toMatchObject({ resultsBeforeVote: true });
   });
 
   it('refuse un titre vide et garde la saisie', async () => {

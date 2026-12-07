@@ -141,9 +141,11 @@ export async function setPollOptionsAction(_previous: FormState, form: FormData)
         requireAccount: input.requireAccount ?? false,
         notifyOwner: input.notifyOwner ?? false,
         multipleRetainedDays: input.multipleRetainedDays ?? false,
+        resultsBeforeVote: input.resultsBeforeVote ?? false,
       }),
     'poll',
     // Rien de ce que voit un répondant ne change : pas de « du nouveau ».
+    // Qui n'a pas encore répondu, lui, voit sa page relue (`poll`).
     { news: false },
   );
 }

@@ -6,7 +6,7 @@ import type { DayBadge } from '@/components/date-picker';
 import { LivePoll } from '@/components/live-poll';
 import { MarkSeen } from '@/components/mark-seen';
 import { formatLongDay, todayInParis } from '@/lib/paris-day';
-import { acceptsResponses } from '@/lib/poll-rules';
+import { acceptsResponses, seesResults } from '@/lib/poll-rules';
 import { readDeviceTokenHash } from '@/server/auth/device';
 import { getSessionUser } from '@/server/auth/session';
 import { getOwnResponse, getPollByPublicId, getPollSynthesis, listResponsesForOwner } from '@/server/polls/read';
@@ -36,10 +36,18 @@ export default async function PollPage({ params, searchParams }: { params: Param
 
   // Connecté : la réponse du compte ; sans session : celle de l'appareil.
   const deviceTokenHash = user ? null : await readDeviceTokenHash();
-  const [own, availability] = await Promise.all([
+  const [own, synthesis] = await Promise.all([
     getOwnResponse(poll.id, user ? { userId: user.id } : deviceTokenHash ? { deviceTokenHash } : null),
     getPollSynthesis(poll.id),
   ]);
+  const accepting = acceptsResponses(poll.status, poll.days, today);
+  // Résultats masqués avant le vote (décision 048) : rien de la synthèse ne
+  // quitte le serveur, ni pastille ni nom.
+  const resultsVisible = seesResults(
+    { resultsBeforeVote: poll.resultsBeforeVote, accepting },
+    { isOwner, hasResponded: own !== null },
+  );
+  const availability = resultsVisible ? synthesis : [];
 
   const badges: Record<string, DayBadge> = Object.fromEntries(
     availability.map(({ day, count, voters }) => [day, { count, voters }]),
@@ -110,12 +118,13 @@ export default async function PollPage({ params, searchParams }: { params: Param
           publicId={poll.publicId}
           pollDays={poll.days}
           today={today}
-          accepting={acceptsResponses(poll.status, poll.days, today)}
+          accepting={accepting}
           closed={poll.status === 'CLOSED'}
           requireAccount={poll.requireAccount}
           user={user ? { displayName: user.displayName } : null}
           existing={own}
           badges={badges}
+          resultsVisible={resultsVisible}
           markedMonths={markedMonths}
           retainedDays={poll.retainedDays}
         />
@@ -125,7 +134,13 @@ export default async function PollPage({ params, searchParams }: { params: Param
         <h2 id="qui-est-disponible" className="text-lg font-semibold">
           Qui est disponible ?
         </h2>
-        <AvailabilityList availability={availability} retainedDays={poll.retainedDays} />
+        {resultsVisible ? (
+          <AvailabilityList availability={availability} retainedDays={poll.retainedDays} />
+        ) : (
+          <p className="text-sm text-[var(--color-text-muted)]" data-testid="resultats-masques">
+            Les réponses des autres s’afficheront une fois la vôtre enregistrée.
+          </p>
+        )}
       </section>
 
       {isOwner ? (
@@ -142,6 +157,7 @@ export default async function PollPage({ params, searchParams }: { params: Param
           requireAccount={poll.requireAccount}
           notifyOwner={poll.notifyOwner}
           multipleRetainedDays={poll.multipleRetainedDays}
+          resultsBeforeVote={poll.resultsBeforeVote}
           today={today}
           showShare={!created}
         />

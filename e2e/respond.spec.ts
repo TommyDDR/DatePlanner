@@ -10,7 +10,7 @@ import { dayButton, dayCenter, dayFromToday, db, finger, resetDatabase, signUp }
 test.beforeEach(resetDatabase);
 
 async function createPoll(
-  options: { requireAccount?: boolean; days?: string[]; status?: 'OPEN' | 'CLOSED' } = {},
+  options: { requireAccount?: boolean; resultsBeforeVote?: boolean; days?: string[]; status?: 'OPEN' | 'CLOSED' } = {},
 ): Promise<string> {
   const owner = await db.user.create({ data: { email: `proprio-${Date.now()}@exemple.test`, displayName: 'Proprio' } });
   const publicId = randomBytes(16).toString('base64url');
@@ -20,6 +20,7 @@ async function createPoll(
       ownerId: owner.id,
       title: 'Pique-nique',
       requireAccount: options.requireAccount ?? false,
+      resultsBeforeVote: options.resultsBeforeVote ?? true,
       status: options.status ?? 'OPEN',
       days: {
         create: (options.days ?? [dayFromToday(3), dayFromToday(5)]).map((day) => ({ day: new Date(`${day}T00:00:00Z`) })),
@@ -208,6 +209,36 @@ test('répondre sous son compte, puis retrouver sa réponse anonyme une fois dé
   await page.goto(`/s/${publicId}`);
   await expect(page.getByLabel('Votre nom ou un pseudo')).toHaveValue('Léa anonyme');
   await expect(page.locator(`input[name="days"][value="${dayFromToday(3)}"]`)).toHaveCount(1);
+});
+
+test('résultats masqués avant le vote : ni pastille ni nom tant qu’on n’a pas répondu (FR-049)', async ({ page }) => {
+  const publicId = await createPoll({ resultsBeforeVote: false });
+  await seedResponses(publicId, [{ pseudonym: 'Noé', days: [dayFromToday(3)] }]);
+  await page.goto(`/s/${publicId}`);
+
+  // Avant de répondre : rien des votes des autres, pas même dans le HTML reçu.
+  await expect(page.getByTestId('resultats-masques')).toBeVisible();
+  await expect(page.getByTestId('disponibilites')).toHaveCount(0);
+  expect(await page.content()).not.toContain('Noé');
+  await expect(page.getByTestId('compteur-participants')).toHaveText('1 participant');
+
+  // Sa réponse donnée, la synthèse apparaît.
+  await respond(page, 'Léa', [dayFromToday(5)]);
+  await page.getByRole('button', { name: 'Valider ma réponse' }).click();
+  await expect(page.getByText('Votre réponse est enregistrée')).toBeVisible();
+  await expect(page.getByTestId('disponibilites')).toContainText('Noé');
+  await expect(page.getByTestId('resultats-masques')).toHaveCount(0);
+
+  // Sa réponse retirée, elle se masque de nouveau.
+  await page.getByRole('button', { name: 'Retirer ma réponse' }).click();
+  await expect(page.getByTestId('resultats-masques')).toBeVisible();
+});
+
+test('résultats masqués avant le vote : visibles de tous une fois le sondage clos (FR-049)', async ({ page }) => {
+  const publicId = await createPoll({ resultsBeforeVote: false, status: 'CLOSED' });
+  await seedResponses(publicId, [{ pseudonym: 'Noé', days: [dayFromToday(3)] }]);
+  await page.goto(`/s/${publicId}`);
+  await expect(page.getByTestId('disponibilites')).toContainText('Noé');
 });
 
 test('le compteur dit combien de personnes ont répondu, sans rien toucher (spécification 002)', async ({ page }) => {

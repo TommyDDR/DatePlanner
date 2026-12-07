@@ -47,6 +47,7 @@ describe('createPollSchema', () => {
       requireAccount: false,
       notifyOwner: true,
       multipleRetainedDays: true,
+      resultsBeforeVote: false,
     });
   });
 
