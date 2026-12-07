@@ -17,6 +17,9 @@ dans `specs/001-date-poll/`.
 - **Fonctionnalité 002, compteur de participants** (décision 047) : la page
   d'un sondage affiche sous son titre le nombre de réponses, pour tout
   visiteur, à jour en direct (`specs/002-compteur-participants/`).
+- **Résultats avant le vote** (décision 048, FR-049) : option du sondage,
+  activée par défaut ; désactivée, qui n'a pas encore répondu ne voit pas les
+  votes des autres tant que le sondage accepte des réponses.
 - **Administration** (décision 042) : compte déclaré dans `ADMIN_EMAILS`,
   menu « Administration », liste des utilisateurs avec suppression d'un compte
   et de ses sondages, liste complète des sondages paginée, triée et filtrée.
@@ -147,6 +150,8 @@ Le serveur décide (constitution II) :
   « Mes sondages » et l'administration comptent la même chose : les lignes
   `response` du sondage (`_count.responses`). Le compteur suit le direct par
   la relecture de page, jamais par une donnée ajoutée au flux.
+- Les résultats masqués avant le vote (`seesResults`, décision 048) le sont au
+  rendu serveur : la synthèse ne part pas vers qui n'a pas à la voir.
 
 Données (constitution IV) :
 
@@ -260,6 +265,7 @@ Chaque exigence de `specs/001-date-poll/spec.md` et le fichier qui la vérifie.
 | FR-046 | administrateur déclaré et prouvé, liste des utilisateurs | `tests/unit/admin.test.ts`, `tests/integration/admin.test.ts`, `e2e/admin.spec.ts` |
 | FR-047 | suppression d'un compte par l'administrateur | `tests/integration/admin.test.ts`, `e2e/admin.spec.ts` |
 | FR-048 | tous les sondages : pages, tri, filtres | `tests/unit/admin.test.ts`, `tests/unit/paris-day.test.ts`, `tests/integration/admin.test.ts`, `e2e/admin.spec.ts` |
+| FR-049 | résultats visibles ou non avant d'avoir voté | `tests/unit/poll-rules.test.ts`, `tests/unit/validation.test.ts`, `tests/integration/create-poll.test.ts`, `tests/integration/poll-owner.test.ts`, `e2e/respond.spec.ts` |
 
 Fonctionnalité 002 (`specs/002-compteur-participants/spec.md`) :
 

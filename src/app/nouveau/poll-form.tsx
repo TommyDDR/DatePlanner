@@ -133,6 +133,20 @@ export function PollForm({ today }: { today: string }) {
             </span>
           </span>
         </label>
+        <label className="flex items-start gap-3">
+          <input
+            type="checkbox"
+            name="resultsBeforeVote"
+            defaultChecked={state?.values ? state.values.resultsBeforeVote === 'on' : true}
+            className="mt-1 size-4 accent-[var(--color-ember)]"
+          />
+          <span>
+            Résultats visibles avant d’avoir voté
+            <span className="block text-sm text-[var(--color-text-subtle)]">
+              Sans cette option, un participant ne voit les votes des autres qu’après avoir répondu.
+            </span>
+          </span>
+        </label>
       </fieldset>
 
       <div>

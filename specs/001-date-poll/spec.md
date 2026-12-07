@@ -488,7 +488,8 @@ liste des utilisateurs : ses sondages répondent « sondage introuvable ».
 - **FR-021**: Le survol d'un jour (ou le focus clavier, ou un geste tactile
   dédié) DOIT afficher la liste des noms des votants de ce jour.
 - **FR-022**: La synthèse DOIT être visible par toute personne disposant du
-  lien, qu'elle ait répondu ou non.
+  lien, qu'elle ait répondu ou non, sauf si le créateur la réserve à qui a
+  répondu (FR-049).
 - **FR-023**: Toute réponse validée DOIT être répercutée sur tous les écrans
   ouverts sur le sondage sans rechargement de la page.
 
@@ -532,11 +533,16 @@ liste des utilisateurs : ses sondages répondent « sondage introuvable ».
   « Mes sondages », et disparaît dès qu'il affiche la page du sondage, y
   compris par la mise à jour en direct. Les changements
   qu'il fait lui-même, et ceux des options (compte exigé, résumés par email,
-  plusieurs dates retenues), ne la déclenchent pas.
+  plusieurs dates retenues, résultats avant le vote), ne la déclenchent pas.
 - **FR-045**: Le créateur DOIT pouvoir, à la création comme plus tard,
   permettre de retenir plusieurs dates à la clôture (désactivé par défaut).
   Sans cette option, un sondage retient au plus une date ; elle ne se
   désactive pas tant que plusieurs dates sont retenues.
+- **FR-049**: Le créateur DOIT pouvoir, à la création comme plus tard, choisir
+  si les résultats sont visibles avant d'avoir voté (activé par défaut).
+  Désactivée, cette option masque pastilles, votants et synthèse à qui n'a pas
+  encore répondu, tant que le sondage accepte des réponses ; le créateur les
+  voit toujours, et le nombre de participants reste affiché à tous.
 
 **Notifications par email**
 

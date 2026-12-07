@@ -133,6 +133,7 @@ export const createPollSchema = z.object({
   requireAccount: checkbox,
   notifyOwner: checkbox,
   multipleRetainedDays: checkbox,
+  resultsBeforeVote: checkbox,
 });
 
 export const updatePollDetailsSchema = z.object({
@@ -149,6 +150,7 @@ export const setPollOptionsSchema = z.object({
   requireAccount: checkbox.optional(),
   notifyOwner: checkbox.optional(),
   multipleRetainedDays: checkbox.optional(),
+  resultsBeforeVote: checkbox.optional(),
 });
 
 /** Les dates retenues, une par champ `retainedDays` ; aucune : clos sans date. */

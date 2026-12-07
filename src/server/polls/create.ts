@@ -20,6 +20,7 @@ export type CreatePollInput = {
   requireAccount: boolean;
   notifyOwner: boolean;
   multipleRetainedDays: boolean;
+  resultsBeforeVote: boolean;
 };
 
 /** 128 bits aléatoires en base64url : 22 caractères, impossibles à deviner (FR-012). */
@@ -50,6 +51,7 @@ export async function createPoll(
           requireAccount: input.requireAccount,
           notifyOwner: input.notifyOwner,
           multipleRetainedDays: input.multipleRetainedDays,
+          resultsBeforeVote: input.resultsBeforeVote,
           ownerDigestCursor: now,
           // Le créateur connaît ce qu'il vient de créer : rien de nouveau pour lui.
           activityAt: now,

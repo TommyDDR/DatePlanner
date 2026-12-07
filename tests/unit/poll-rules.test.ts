@@ -6,6 +6,7 @@ import {
   normalizeEmail,
   normalizePseudonym,
   normalizeTitle,
+  seesResults,
   validateProposedDays,
   validateResponseDays,
 } from '@/lib/poll-rules';
@@ -150,5 +151,27 @@ describe('acceptsResponses', () => {
   it('refuse un sondage dont tous les jours sont passés', () => {
     expect(acceptsResponses('OPEN', ['2026-09-28', '2026-09-29'], TODAY)).toBe(false);
     expect(acceptsResponses('OPEN', ['2026-09-29', TODAY], TODAY)).toBe(true);
+  });
+});
+
+describe('seesResults', () => {
+  const visitor = { isOwner: false, hasResponded: false };
+  const hidden = { resultsBeforeVote: false, accepting: true };
+
+  it('montre les résultats à tous quand le sondage les montre avant le vote', () => {
+    expect(seesResults({ resultsBeforeVote: true, accepting: true }, visitor)).toBe(true);
+  });
+
+  it('sinon, les masque à qui n’a pas encore répondu', () => {
+    expect(seesResults(hidden, visitor)).toBe(false);
+  });
+
+  it('les montre au créateur et à qui a répondu', () => {
+    expect(seesResults(hidden, { isOwner: true, hasResponded: false })).toBe(true);
+    expect(seesResults(hidden, { isOwner: false, hasResponded: true })).toBe(true);
+  });
+
+  it('les montre à tous dès que le sondage n’accepte plus de réponse', () => {
+    expect(seesResults({ resultsBeforeVote: false, accepting: false }, visitor)).toBe(true);
   });
 });

@@ -158,6 +158,12 @@ describe('titre, description, jours, options', () => {
       requireAccount: true,
       notifyOwner: false,
       multipleRetainedDays: true,
+      resultsBeforeVote: false,
+    });
+    await setPollOptionsAction(null, form({ publicId: poll.publicId, resultsBeforeVote: 'on' }));
+    expect(await prisma.poll.findUniqueOrThrow({ where: { id: poll.id } })).toMatchObject({
+      requireAccount: false,
+      resultsBeforeVote: true,
     });
   });
 

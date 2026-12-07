@@ -79,6 +79,7 @@ export async function createPoll(
     requireAccount?: boolean;
     notifyOwner?: boolean;
     multipleRetainedDays?: boolean;
+    resultsBeforeVote?: boolean;
     title?: string;
     description?: string | null;
   } = {},
@@ -95,6 +96,7 @@ export async function createPoll(
       requireAccount: options.requireAccount ?? false,
       notifyOwner: options.notifyOwner ?? true,
       multipleRetainedDays: options.multipleRetainedDays ?? false,
+      resultsBeforeVote: options.resultsBeforeVote ?? true,
       days: { create: days.map((day) => ({ day: dayDate(day) })) },
     },
     include: { days: { orderBy: { day: 'asc' } } },

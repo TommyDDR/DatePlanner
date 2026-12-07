@@ -25,6 +25,8 @@ type Props = {
   existing: { pseudonym: string | null; days: string[] } | null;
   /** Pastilles de votes, par jour. */
   badges: Record<string, DayBadge>;
+  /** Faux : les votes des autres sont masqués avant le vote, `badges` est vide (décision 048). */
+  resultsVisible: boolean;
   /** Mois (`AAAA-MM`) qui portent des jours proposés. */
   markedMonths: string[];
   /** Les dates retenues, triées. */
@@ -101,7 +103,7 @@ function ReadOnly({ pollDays, today, badges, markedMonths, retainedDays, childre
   );
 }
 
-function AnswerForm({ publicId, pollDays, today, user, existing, badges, markedMonths }: Props) {
+function AnswerForm({ publicId, pollDays, today, user, existing, badges, resultsVisible, markedMonths }: Props) {
   const [state, action] = useActionState(submitResponseAction, null);
   const pickable = useMemo(() => pollDays.filter((day) => day >= today), [pollDays, today]);
   const initial = useMemo<Marks>(
@@ -172,8 +174,9 @@ function AnswerForm({ publicId, pollDays, today, user, existing, badges, markedM
         <fieldset className="flex flex-col gap-2">
           <legend className="mb-1 text-sm font-medium">Vos disponibilités</legend>
           <p className="text-sm text-[var(--color-text-subtle)]">
-            Cochez les jours qui vous conviennent. Les pastilles comptent les votes déjà reçus ; survolez un jour pour
-            voir qui a voté.
+            {resultsVisible
+              ? 'Cochez les jours qui vous conviennent. Les pastilles comptent les votes déjà reçus ; survolez un jour pour voir qui a voté.'
+              : 'Cochez les jours qui vous conviennent. Les votes des autres s’afficheront une fois votre réponse enregistrée.'}
           </p>
           <DatePicker
             mode="multiple"

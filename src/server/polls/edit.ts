@@ -116,7 +116,7 @@ function isForeignKeyViolation(error: unknown): boolean {
 export async function setPollOptions(
   ownerId: string,
   publicId: string,
-  options: { requireAccount: boolean; notifyOwner: boolean; multipleRetainedDays: boolean },
+  options: { requireAccount: boolean; notifyOwner: boolean; multipleRetainedDays: boolean; resultsBeforeVote: boolean },
 ): Promise<Owned> {
   return prisma.$transaction(async (tx) => {
     const poll = await lockOwnedPoll(tx, ownerId, publicId);

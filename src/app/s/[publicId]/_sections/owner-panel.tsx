@@ -41,6 +41,7 @@ type Props = {
   requireAccount: boolean;
   notifyOwner: boolean;
   multipleRetainedDays: boolean;
+  resultsBeforeVote: boolean;
   today: string;
   /** Faux juste après la création : le bandeau « Sondage créé » montre déjà le lien. */
   showShare: boolean;
@@ -132,6 +133,15 @@ export function OwnerPanel(props: Props) {
                   className="mt-1 size-4 accent-[var(--color-ember)]"
                 />
                 <span>Plusieurs dates retenues</span>
+              </label>
+              <label className="flex items-start gap-3">
+                <input
+                  type="checkbox"
+                  name="resultsBeforeVote"
+                  defaultChecked={props.resultsBeforeVote}
+                  className="mt-1 size-4 accent-[var(--color-ember)]"
+                />
+                <span>Résultats visibles avant d’avoir voté</span>
               </label>
               <div>
                 <SubmitButton className="btn-ghost">Enregistrer les options</SubmitButton>

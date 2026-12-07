@@ -71,6 +71,7 @@ EmailOutbox, RateLimitHit, MaintenanceRun : tables techniques
 | requireAccount | boolean | `false` par défaut (FR-040) |
 | notifyOwner | boolean | `true` par défaut (FR-041) |
 | multipleRetainedDays | boolean | `false` par défaut (FR-045) : sans elle, une date retenue au plus |
+| resultsBeforeVote | boolean | `true` par défaut (FR-049) : sans elle, qui peut encore répondre ne voit les votes des autres qu'après avoir répondu |
 | ownerDigestSentAt | timestamp? | dernier résumé envoyé au créateur |
 | ownerDigestCursor | timestamp | réponses créées après cet instant = nouvelles pour le prochain résumé ; initialisé à la création |
 | activityAt | timestamp | version de ce que voit un participant (FR-044) : avance d'au moins 1 ms à chaque réponse donnée, modifiée, retirée ou supprimée et à chaque changement du titre, de la description, des jours, de l'état ou des dates retenues ; pas des options |

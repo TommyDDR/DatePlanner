@@ -131,3 +131,19 @@ export function acceptsResponses(status: 'OPEN' | 'CLOSED', pollDays: Iterable<D
   for (const day of pollDays) if (!isPast(day, today)) return true;
   return false;
 }
+
+/**
+ * Ce visiteur voit les votes des autres : pastilles, votants, « Qui est
+ * disponible ? » (décision 048).
+ *
+ * Toujours, si le sondage montre ses résultats avant le vote. Sinon : le
+ * créateur, qui a répondu, et tout le monde dès que le sondage n'accepte plus
+ * de réponse - il n'y a plus de vote à influencer, et qui n'a pas répondu ne
+ * pourrait plus jamais les voir.
+ */
+export function seesResults(
+  poll: { resultsBeforeVote: boolean; accepting: boolean },
+  viewer: { isOwner: boolean; hasResponded: boolean },
+): boolean {
+  return poll.resultsBeforeVote || !poll.accepting || viewer.isOwner || viewer.hasResponded;
+}

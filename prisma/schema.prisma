@@ -129,6 +129,9 @@ model Poll {
   /// Le créateur peut retenir plusieurs jours à la clôture ; sans cette
   /// option, une seule date retenue au plus (décision 039).
   multipleRetainedDays Boolean @default(false) @map("multiple_retained_days")
+  /// Sans cette option, qui peut encore répondre ne voit les votes des autres
+  /// qu'une fois sa réponse donnée (décision 048).
+  resultsBeforeVote    Boolean @default(true) @map("results_before_vote")
 
   ownerDigestSentAt DateTime? @map("owner_digest_sent_at")
   /// Réponses créées après cet instant = nouvelles pour le prochain résumé.
