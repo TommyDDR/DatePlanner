@@ -130,9 +130,9 @@ export default async function PollPage({ params, searchParams }: { params: Param
         />
       </section>
 
-      <section aria-labelledby="qui-est-disponible" className="flex flex-col gap-3">
-        <h2 id="qui-est-disponible" className="text-lg font-semibold">
-          Qui est disponible ?
+      <section aria-labelledby="meilleures-dates" className="flex flex-col gap-3">
+        <h2 id="meilleures-dates" className="text-lg font-semibold">
+          Meilleures dates
         </h2>
         {resultsVisible ? (
           <AvailabilityList availability={availability} retainedDays={poll.retainedDays} />

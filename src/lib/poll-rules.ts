@@ -133,8 +133,8 @@ export function acceptsResponses(status: 'OPEN' | 'CLOSED', pollDays: Iterable<D
 }
 
 /**
- * Ce visiteur voit les votes des autres : pastilles, votants, « Qui est
- * disponible ? » (décision 048).
+ * Ce visiteur voit les votes des autres : pastilles, votants, « Meilleures
+ * dates » (décision 048).
  *
  * Toujours, si le sondage montre ses résultats avant le vote. Sinon : le
  * créateur, qui a répondu, et tout le monde dès que le sondage n'accepte plus

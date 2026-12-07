@@ -4,9 +4,9 @@ import { POLL_LIMITS } from '@/config/limits';
  * Synthèse des votes d'un sondage - module PUR (FR-020, FR-021).
  *
  * Qui a voté pour quel jour, tel que tout porteur du lien le voit : les
- * pastilles du calendrier, l'infobulle d'un jour, la liste « Qui est
- * disponible ? ». Une seule construction pour les trois : ils ne peuvent pas
- * se contredire.
+ * pastilles du calendrier, l'infobulle d'un jour, la liste « Meilleures
+ * dates ». Une seule construction pour les trois : ils ne peuvent pas se
+ * contredire.
  */
 
 export type Voter = {
@@ -39,12 +39,24 @@ export function buildAvailability(rows: readonly VoteRow[]): DayAvailability[] {
 }
 
 /**
- * Les jours du plus voté au moins voté, pour la liste « Qui est disponible ? ».
+ * Les jours du plus voté au moins voté, pour la liste « Meilleures dates ».
  * À égalité, le plus proche d'abord : c'est celui qu'on aura à organiser en
  * premier.
  */
 export function byPopularity<T extends Pick<DayAvailability, 'day' | 'count'>>(availability: readonly T[]): T[] {
   return [...availability].sort((a, b) => b.count - a.count || (a.day < b.day ? -1 : a.day > b.day ? 1 : 0));
+}
+
+/**
+ * Les jours les plus votés, montrés d'emblée, et les autres, repliés
+ * (décision 049) : un sondage de quarante jours ne déroule pas quarante lignes.
+ */
+export function bestDays<T extends Pick<DayAvailability, 'day' | 'count'>>(
+  availability: readonly T[],
+  shown: number = POLL_LIMITS.bestDaysShown,
+): { best: T[]; others: T[] } {
+  const ranked = byPopularity(availability);
+  return { best: ranked.slice(0, shown), others: ranked.slice(shown) };
 }
 
 /**
