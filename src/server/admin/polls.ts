@@ -2,7 +2,9 @@ import type { Prisma } from '@prisma/client';
 import { ADMIN_LISTS } from '@/config/limits';
 import { clampPage, pageCount, type PollListQuery } from '@/lib/admin-query';
 import { addDays, dateFromDay, dayFromDate, startOfParisDay, type Day } from '@/lib/paris-day';
+import type { ChoiceKey, RetainedChoice } from '@/lib/slots';
 import { prisma } from '@/server/db/client';
+import { RETAINED_OF_DAY, retainedChoices } from '@/server/polls/read';
 import type { AdminUser } from './access';
 import type { Paged } from './users';
 
@@ -23,8 +25,10 @@ export type AdminPollRow = {
   dayCount: number;
   firstDay: Day | null;
   lastDay: Day | null;
-  /** Les dates retenues, triées. */
-  retainedDays: Day[];
+  /** Les propositions retenues, triées : la clé d'un jour, ou celle d'un horaire. */
+  retainedDays: ChoiceKey[];
+  /** Les mêmes, chacune avec la durée de son horaire : de quoi les écrire. */
+  retained: RetainedChoice[];
 };
 
 const insensitive = (q: string) => ({ contains: q, mode: 'insensitive' as const });
@@ -107,7 +111,7 @@ export async function listPolls(_admin: AdminUser, query: PollListQuery): Promis
       closedAt: true,
       activityAt: true,
       owner: { select: { displayName: true, email: true } },
-      days: { where: { retained: { isNot: null } }, orderBy: { day: 'asc' }, select: { day: true } },
+      days: { where: { retained: { some: {} } }, orderBy: { day: 'asc' }, select: RETAINED_OF_DAY },
       _count: { select: { responses: true } },
     },
   });
@@ -125,6 +129,7 @@ export async function listPolls(_admin: AdminUser, query: PollListQuery): Promis
   return {
     rows: polls.map((poll) => {
       const span = spanOf.get(poll.id);
+      const retained = retainedChoices(poll.days);
       return {
         publicId: poll.publicId,
         title: poll.title,
@@ -137,7 +142,8 @@ export async function listPolls(_admin: AdminUser, query: PollListQuery): Promis
         dayCount: span?._count._all ?? 0,
         firstDay: span?._min.day ? dayFromDate(span._min.day) : null,
         lastDay: span?._max.day ? dayFromDate(span._max.day) : null,
-        retainedDays: poll.days.map((d) => dayFromDate(d.day)),
+        retainedDays: retained.map((choice) => choice.key),
+        retained,
       };
     }),
     total,

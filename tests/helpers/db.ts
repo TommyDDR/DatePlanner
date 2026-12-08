@@ -9,6 +9,7 @@ import { prisma } from '@/server/db/client';
 const TABLES = [
   'retained_day',
   'vote',
+  'poll_slot',
   'response',
   'poll_day',
   'poll',

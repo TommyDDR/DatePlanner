@@ -21,3 +21,6 @@ nom, pseudo) est échappée. Contenu rendu **au moment de l'envoi** à partir de
 - **Échec d'envoi** : l'action d'origine a déjà réussi ; l'entrée reste `PENDING`, retentée
   par la maintenance, `FAILED` après 5 essais (FR-043).
 - **Sondage supprimé** : tout email en attente qui le concerne est annulé.
+
+**Choix d'horaires (spécification 003)** : `RETAINED_DAY` porte l'heure et la durée d'un horaire
+retenu ; voir [003 emails](../../003-choix-horaires/contracts/emails.md).

@@ -108,7 +108,7 @@ function PollItem({ poll, detail }: { poll: MyPollRow; detail: string }) {
           ) : (
             <span className="label-tech">Clos</span>
           )}
-          <RetainedDays days={poll.retainedDays} />
+          <RetainedDays retained={poll.retained} />
         </span>
       </Link>
     </li>

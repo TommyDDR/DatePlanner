@@ -36,8 +36,25 @@ import {
 } from '@/lib/date-picker';
 import { mostVotedDays, voteCountLabel, votersSummary, type Voter } from '@/lib/availability';
 
-/** Ce que porte un jour voté : son nombre de votes et ses votants (FR-020, FR-021). */
-export type DayBadge = { count: number; voters: readonly Voter[] };
+/**
+ * Ce que porte un jour voté : son nombre de votes et ses votants (FR-020,
+ * FR-021). `others` : les votants que le serveur n'a pas envoyés, au-delà de
+ * ceux que la bulle nomme. `groups` : pour un jour à horaires, les votants de
+ * chaque horaire, que la bulle détaille (spécification 003, FR-018) ; `count`
+ * est alors celui de l'horaire le plus choisi.
+ */
+export type DayBadge = {
+  count: number;
+  voters: readonly Voter[];
+  others?: number;
+  groups?: ReadonlyArray<{ label: string; count: number; voters: readonly Voter[]; others?: number }>;
+};
+
+/** Une courte mention sous le numéro d'un jour, et ce qu'en entend un lecteur d'écran. */
+export type CellNote = { text: string; label: string };
+
+/** Ce qu'un jour activé déplie sous la grille : son nom, son contenu, et comment le refermer. */
+export type DayPanel = { day: Day; label: string; content: React.ReactNode; onClose: () => void };
 
 /**
  * Le calendrier du site : un jour, ou des jours MARQUÉS.
@@ -248,6 +265,25 @@ export type DatePickerProps = {
   /** Les dates retenues d'un sondage clos : un aplat jade. */
   retainedDays?: readonly Day[];
   /**
+   * Une courte mention sous le numéro de certains jours - l'heure d'un jour à
+   * horaire unique, le nombre d'horaires d'un autre. Le calendrier ne sait pas
+   * ce qu'elle veut dire : il l'écrit, et la fait lire.
+   */
+  cellNotes?: Readonly<Record<Day, CellNote>>;
+  /**
+   * Appelée quand un jour qu'on peut choisir est ACTIVÉ seul - clic, tape,
+   * Entrée, Espace -, avant que sa marque ne change. `true` : l'appelant s'en
+   * charge, la marque ne bouge pas. Un glissé, une colonne ou une semaine ne
+   * passent pas par ici : ils changent des marques, rendues par `onChange`.
+   */
+  onDayActivate?: (day: Day) => boolean;
+  /**
+   * Ce qu'un jour activé déplie, sous la grille : les horaires d'un jour qui
+   * en a plusieurs. Dans le calendrier, à la largeur de la grille : rien ne
+   * déborde sur un téléphone. Échap le referme et rend le focus au jour.
+   */
+  dayPanel?: DayPanel | null;
+  /**
    * Consultation : aucun jour ne se choisit - ni clic, ni glissé, ni groupe -,
    * mais la navigation, le clavier et les infobulles restent.
    */
@@ -303,6 +339,9 @@ export function DatePicker({
   id,
   badges,
   retainedDays = [],
+  cellNotes,
+  onDayActivate,
+  dayPanel = null,
   readOnly = false,
   markedMonths = [],
   initialDay = null,
@@ -411,6 +450,8 @@ export function DatePicker({
   const holding = useRef(false);
   const gridRef = useRef<HTMLDivElement>(null);
   const rootRef = useRef<HTMLDivElement>(null);
+  const panelRef = useRef<HTMLDivElement>(null);
+  const panelDay = dayPanel?.day ?? null;
 
   const multi = months > 1;
   /** Les mois affichés, chacun avec ses six semaines. */
@@ -487,6 +528,14 @@ export function DatePicker({
     return () => grid.removeEventListener('touchmove', keep);
   }, [view]);
 
+  // Le volet d'un jour s'ouvre : le focus y entre, sur son premier contrôle.
+  useEffect(() => {
+    if (panelDay === null) return;
+    // Une case à cocher d'abord ; à défaut, le premier bouton du volet.
+    const panel = panelRef.current;
+    (panel?.querySelector<HTMLElement>('input:not(:disabled)') ?? panel?.querySelector<HTMLElement>('button'))?.focus();
+  }, [panelDay]);
+
   // La bulle ouverte par un appui long tient jusqu'au prochain toucher.
   useEffect(() => {
     if (peek === null) return;
@@ -507,6 +556,7 @@ export function DatePicker({
 
   function choose(day: Day) {
     if (readOnly || !isSelectable(day, rules)) return;
+    if (!isRange && onDayActivate?.(day)) return;
     if (isRange) {
       commitRange(rangeClick(currentRange, day, rules));
       setHover(null);
@@ -798,6 +848,8 @@ export function DatePicker({
     const between = Boolean(painted && day > painted.start && day < painted.end);
     const retained = retainedSet.has(day);
     const badge = badges?.[day];
+    const note = cellNotes?.[day];
+    const opened = day === panelDay;
     const tooltipId = badge ? `${tooltipBase}-${day}` : undefined;
     const peeked = Boolean(badge) && day === peek;
     // Le jour sous un appui long qui n'a pas encore glissé.
@@ -811,6 +863,7 @@ export function DatePicker({
       isLocked && lockedLabel && !retained ? lockedLabel : null,
       isWithdrawn && withdrawnLabel ? withdrawnLabel : null,
       retained ? 'date retenue' : null,
+      note ? note.label : null,
       badge ? voteCountLabel(badge.count) : null,
       leading ? LEADING_LABEL : null,
     ].filter(Boolean);
@@ -831,6 +884,8 @@ export function DatePicker({
           data-withdrawn={isWithdrawn ? '' : undefined}
           data-leading={leading ? '' : undefined}
           data-votes={badge ? badge.count : undefined}
+          data-note={note ? note.text : undefined}
+          aria-expanded={opened || undefined}
           tabIndex={day === visibleFocus ? 0 : -1}
           aria-disabled={(!selectable && !readOnly) || undefined}
           aria-label={labelParts.join(' - ')}
@@ -852,7 +907,7 @@ export function DatePicker({
             readOnly,
             locked: isLocked,
             withdrawn: isWithdrawn,
-            held,
+            held: held || opened,
           })}`}
         >
           <span
@@ -861,12 +916,22 @@ export function DatePicker({
                 ? 'line-through decoration-[var(--color-rust)] decoration-2'
                 : isWithdrawn
                   ? 'line-through decoration-[var(--color-ember)] decoration-2'
-                  : ''
+                  : note
+                    ? '-translate-y-1'
+                    : ''
             }
           >
             {Number(day.slice(8, 10))}
           </span>
-          {isHighlighted ? (
+          {note ? (
+            // La mention tient la place du point des jours mis en évidence.
+            <span
+              aria-hidden="true"
+              className="absolute inset-x-0 bottom-0.5 truncate text-center font-mono text-[0.55rem] font-medium leading-none tracking-tight"
+            >
+              {note.text}
+            </span>
+          ) : isHighlighted ? (
             <span
               aria-hidden="true"
               className={`absolute bottom-1 left-1/2 size-1 -translate-x-1/2 rounded-full ${
@@ -891,7 +956,9 @@ export function DatePicker({
             </span>
           ) : null}
         </button>
-        {badge ? <VotersTooltip id={tooltipId!} day={day} badge={badge} column={column} open={peeked} /> : null}
+        {badge ? (
+          <VotersTooltip id={tooltipId!} day={day} badge={badge} column={column} open={peeked} muted={panelDay !== null} />
+        ) : null}
       </span>
     );
   }
@@ -1037,6 +1104,26 @@ export function DatePicker({
           className="mt-2 flex touch-pan-y touch-pinch-zoom flex-wrap justify-center gap-x-6 gap-y-4 [-webkit-touch-callout:none]"
         >
           {panes.map(renderMonth)}
+        </div>
+      ) : null}
+
+      {view === 'days' && dayPanel && visibleDays.includes(dayPanel.day) ? (
+        <div
+          ref={panelRef}
+          role="group"
+          aria-label={dayPanel.label}
+          data-day-panel={dayPanel.day}
+          onKeyDown={(event) => {
+            if (event.key !== 'Escape') return;
+            event.preventDefault();
+            event.stopPropagation();
+            const { day, onClose } = dayPanel;
+            onClose();
+            gridRef.current?.querySelector<HTMLButtonElement>(`[data-day="${day}"]`)?.focus();
+          }}
+          className="mt-3 select-text rounded-[10px] border border-[var(--color-rule-strong)] bg-[var(--color-ink-raised)] p-3"
+        >
+          {dayPanel.content}
         </div>
       ) : null}
 
@@ -1456,6 +1543,7 @@ function VotersTooltip({
   badge,
   column,
   open,
+  muted = false,
 }: {
   id: string;
   day: Day;
@@ -1463,20 +1551,51 @@ function VotersTooltip({
   column: number;
   /** Ouverte par un appui long au doigt. */
   open: boolean;
+  /** Le volet d'un jour est déplié : les bulles se taisent, il a la parole. */
+  muted?: boolean;
 }) {
-  const { shown, others } = votersSummary(badge.voters);
-  const align = column <= 1 ? 'left-0' : column >= 5 ? 'right-0' : 'left-1/2 -translate-x-1/2';
+  const reveal = open ? 'block' : muted ? 'hidden' : 'hidden group-hover:block peer-focus-visible:block';
+  const frame = `pointer-events-none absolute bottom-full z-30 mb-1.5 w-max max-w-[15rem] rounded-[10px] border border-[var(--color-rule-strong)] bg-[var(--color-ink-raised)] p-3 text-left text-xs shadow-[0_12px_32px_-12px_rgb(0_0_0/0.45)] ${reveal} ${tooltipAlign(column)}`;
+  // Un jour à horaires : ses votants, horaire par horaire.
+  if (badge.groups) {
+    return (
+      <div id={id} role="tooltip" className={frame}>
+        <p className="mb-1.5 font-semibold text-[var(--color-text)]">{shortDay(day)}</p>
+        <div className="flex flex-col gap-2">
+          {badge.groups.map((group) => (
+            <div key={group.label}>
+              <p className="mb-0.5 font-medium text-[var(--color-text)]">
+                {group.label} · {voteCountLabel(group.count)}
+              </p>
+              <VoterLines voters={group.voters} others={group.others ?? 0} />
+            </div>
+          ))}
+        </div>
+      </div>
+    );
+  }
+  const summary = votersSummary(badge.voters);
   return (
-    <div
-      id={id}
-      role="tooltip"
-      className={`pointer-events-none absolute bottom-full z-30 mb-1.5 w-max max-w-[15rem] rounded-[10px] border border-[var(--color-rule-strong)] bg-[var(--color-ink-raised)] p-3 text-left text-xs shadow-[0_12px_32px_-12px_rgb(0_0_0/0.45)] ${open ? 'block' : 'hidden group-hover:block peer-focus-visible:block'} ${align}`}
-    >
+    <div id={id} role="tooltip" className={frame}>
       <p className="mb-1.5 font-semibold text-[var(--color-text)]">
         {shortDay(day)} · {voteCountLabel(badge.count)}
       </p>
+      <VoterLines voters={summary.shown} others={summary.others + (badge.others ?? 0)} />
+    </div>
+  );
+}
+
+/** La bulle se cale à gauche sur les premières colonnes, à droite sur les dernières. */
+function tooltipAlign(column: number): string {
+  return column <= 1 ? 'left-0' : column >= 5 ? 'right-0' : 'left-1/2 -translate-x-1/2';
+}
+
+/** Des votants, un par ligne, et combien d'autres ne sont pas nommés. */
+function VoterLines({ voters, others }: { voters: readonly Voter[]; others: number }) {
+  return (
+    <>
       <ul className="flex flex-col gap-0.5 text-[var(--color-text-muted)]">
-        {shown.map((voter, index) => (
+        {voters.map((voter, index) => (
           <li key={`${voter.name}-${index}`} className="flex items-center gap-1.5">
             <span className="truncate">{voter.name}</span>
             {voter.account ? (
@@ -1490,7 +1609,7 @@ function VotersTooltip({
           et {others} autre{others > 1 ? 's' : ''}
         </p>
       ) : null}
-    </div>
+    </>
   );
 }
 

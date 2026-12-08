@@ -1,14 +1,16 @@
 import { Prisma } from '@prisma/client';
 import { fail, ok, type ActionResult } from '@/lib/action-result';
 import { dateFromDay, dayFromDate, type Day } from '@/lib/paris-day';
-import { validateProposedDays } from '@/lib/poll-rules';
+import { validateProposedDays, validateProposedSlots } from '@/lib/poll-rules';
+import { parseChoiceKey, parseSlotSpec, slotKey, type ParisClock } from '@/lib/slots';
 import { RULE_MESSAGES } from '@/lib/validation';
 import { prisma } from '@/server/db/client';
 import { cancelPendingForPoll } from '@/server/notifications/outbox';
 import { lockOwnedPoll } from './owner-lock';
 
 /**
- * Ce que le créateur change à son sondage (FR-025, FR-027, FR-039, FR-040).
+ * Ce que le créateur change à son sondage (FR-025, FR-027, FR-039, FR-040 ;
+ * spécification 003, FR-024 à FR-028, FR-032, FR-036).
  *
  * Chaque écriture porte le propriétaire dans sa condition : pour qui n'est pas
  * le créateur, le sondage est introuvable. Chaque fonction rend l'identifiant
@@ -64,7 +66,8 @@ export async function changePollDays(
         select: { id: true, day: true, retained: { select: { pollDayId: true } } },
       });
       const byDay = new Map(existing.map((d) => [dayFromDate(d.day), d.id]));
-      const retained = new Set(existing.filter((d) => d.retained).map((d) => d.id));
+      // Retenu lui-même, ou par un de ses horaires : le jour ne se retire pas.
+      const retained = new Set(existing.filter((d) => d.retained.length > 0).map((d) => d.id));
 
       const remove = new Set(change.remove);
       const targets: Array<{ day: Day; id: string }> = [];
@@ -106,6 +109,120 @@ export async function changePollDays(
 function isForeignKeyViolation(error: unknown): boolean {
   if (error instanceof Prisma.PrismaClientKnownRequestError) return error.code === 'P2003';
   return error instanceof Error && /foreign key|23503/i.test(error.message);
+}
+
+/**
+ * Change les horaires d'un sondage d'un seul geste (spécification 003,
+ * FR-024, FR-032, FR-036) : ajoute `add`, retire `remove`, change la durée de
+ * `durations`. Tout ou rien : un seul refus, et rien n'est écrit.
+ *
+ * Cette fonction n'écrit JAMAIS dans les votes. Ajouter un horaire à un jour
+ * entier déjà voté est permis : les votes de ce jour valent pour chacun de ses
+ * horaires, à la lecture (FR-025). Un horaire ne se retire que si aucun
+ * répondant ne l'a coché lui-même - un vote hérité du jour entier ne l'en
+ * empêche pas, il reste acquis au jour. Le retrait est conditionnel dans
+ * l'ordre même (`NOT EXISTS` un vote sur cet horaire), et la clé étrangère
+ * différée des votes le rattrape à la validation.
+ *
+ * La durée est une information : elle se change même sur un horaire coché ou
+ * retenu. L'heure de début, elle, ne se change pas : on retire, puis on ajoute.
+ */
+export async function changePollSlots(
+  ownerId: string,
+  publicId: string,
+  change: { add: readonly string[]; remove: readonly string[]; durations: readonly string[] },
+  clock: ParisClock,
+): Promise<Owned> {
+  const invalid = (message: string) => fail({ code: 'VALIDATION', fields: { slots: message } });
+  try {
+    return await prisma.$transaction(async (tx) => {
+      const poll = await lockOwnedPoll(tx, ownerId, publicId);
+      if (!poll) return fail(NOT_FOUND);
+      const days = await tx.pollDay.findMany({
+        where: { pollId: poll.id },
+        select: {
+          id: true,
+          day: true,
+          slots: { select: { id: true, startMinute: true } },
+          retained: { select: { pollSlotId: true } },
+        },
+      });
+      const byDay = new Map(days.map((d) => [dayFromDate(d.day), d]));
+      const slotOf = (key: string) => {
+        const parsed = parseChoiceKey(key);
+        const day = parsed ? byDay.get(parsed.day) : undefined;
+        return day?.slots.find((slot) => slot.startMinute === parsed?.minute) ?? null;
+      };
+
+      const removed = new Set<string>();
+      const targets: Array<{ key: string; id: string }> = [];
+      for (const key of new Set(change.remove)) {
+        const slot = slotOf(key);
+        if (!slot) return fail(NOT_FOUND);
+        if (days.some((d) => d.retained.some((r) => r.pollSlotId === slot.id))) {
+          return invalid('Un horaire retenu ne peut pas être retiré.');
+        }
+        removed.add(slot.id);
+        targets.push({ key, id: slot.id });
+      }
+
+      const durations: Array<{ id: string; duration: number | null }> = [];
+      for (const spec of change.durations) {
+        const parsed = parseSlotSpec(spec);
+        if (!parsed) return invalid(RULE_MESSAGES.invalid_duration);
+        const slot = slotOf(slotKey(parsed.day, parsed.minute));
+        if (!slot || removed.has(slot.id)) return fail(NOT_FOUND);
+        durations.push({ id: slot.id, duration: parsed.duration });
+      }
+
+      // Les horaires gardés comptent pour les doublons et le plafond.
+      const kept = new Map(
+        days.map((d) => [
+          dayFromDate(d.day),
+          d.slots.filter((slot) => !removed.has(slot.id)).map((slot) => slot.startMinute),
+        ]),
+      );
+      const fresh = validateProposedSlots(change.add, new Set(byDay.keys()), clock, kept);
+      if (!fresh.ok) {
+        // Un jour étranger au sondage est, pour qui l'envoie, introuvable.
+        const foreign = change.add.some((spec) => !byDay.has(spec.slice(0, 10)));
+        return fresh.error === 'invalid_slot' && foreign ? fail(NOT_FOUND) : invalid(RULE_MESSAGES[fresh.error]);
+      }
+      for (const slot of fresh.value) {
+        // Un jour retenu « entier » ne reçoit pas d'horaire : la date retenue deviendrait ambiguë.
+        if (byDay.get(slot.day)!.retained.some((r) => r.pollSlotId === null)) {
+          return invalid('Ce jour est une date retenue : changez-la avant de lui donner des horaires.');
+        }
+      }
+
+      for (const target of targets) {
+        const deleted = await tx.$executeRaw`
+          DELETE FROM "poll_slot" WHERE "id" = ${target.id}::uuid
+          AND NOT EXISTS (SELECT 1 FROM "vote" WHERE "poll_slot_id" = ${target.id}::uuid)`;
+        // Lever annule les retraits déjà faits : tout ou rien.
+        if (deleted === 0) throw new Refusal(fail({ code: 'SLOT_HAS_VOTES', slot: target.key }));
+      }
+      for (const { id, duration } of durations) {
+        await tx.pollSlot.update({ where: { id }, data: { durationMinutes: duration } });
+      }
+      if (fresh.value.length > 0) {
+        await tx.pollSlot.createMany({
+          data: fresh.value.map((slot) => ({
+            pollDayId: byDay.get(slot.day)!.id,
+            startMinute: slot.minute,
+            durationMinutes: slot.duration,
+          })),
+        });
+      }
+      return ok({ pollId: poll.id });
+    });
+  } catch (error) {
+    if (error instanceof Refusal) return error.outcome;
+    // La contrainte différée a refusé à la validation : un vote est arrivé.
+    // Le verrou du sondage l'empêche en principe ; l'horaire n'est ici qu'estimé.
+    if (isForeignKeyViolation(error)) return fail({ code: 'SLOT_HAS_VOTES', slot: [...change.remove].sort()[0] ?? '' });
+    throw error;
+  }
 }
 
 /**

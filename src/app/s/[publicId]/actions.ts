@@ -6,8 +6,10 @@ import type { z } from 'zod';
 import type { ActionResult } from '@/lib/action-result';
 import { isBot, type FormState } from '@/lib/form-state';
 import { todayInParis } from '@/lib/paris-day';
+import { parisClock } from '@/lib/slots';
 import {
   changePollDaysSchema,
+  changePollSlotsSchema,
   closePollSchema,
   deleteResponseSchema,
   fieldErrors,
@@ -23,7 +25,14 @@ import {
 import { ensureDeviceToken, readDeviceTokenHash } from '@/server/auth/device';
 import { getSessionUser } from '@/server/auth/session';
 import { publish, type LiveEventKind } from '@/server/events/bus';
-import { changePollDays, deletePoll, deleteResponse, setPollOptions, updatePollDetails } from '@/server/polls/edit';
+import {
+  changePollDays,
+  changePollSlots,
+  deletePoll,
+  deleteResponse,
+  setPollOptions,
+  updatePollDetails,
+} from '@/server/polls/edit';
 import { markPollSeen, recordActivity } from '@/server/polls/news';
 import { submitResponse, withdrawResponse, type Respondent } from '@/server/polls/responses';
 import { closePoll, reopenPoll, setRetainedDays } from '@/server/polls/state';
@@ -63,7 +72,7 @@ export async function submitResponseAction(_previous: FormState, form: FormData)
     ? { kind: 'user', userId: user.id }
     : { kind: 'device', deviceTokenHash: await ensureDeviceToken() };
 
-  const result = await submitResponse(publicId, respondent, days, pseudonym, todayInParis(new Date()));
+  const result = await submitResponse(publicId, respondent, days, pseudonym, parisClock(new Date()));
   if (!result.ok) return { error: result.error, values };
 
   // Après la transaction : les pages ouvertes se relisent (FR-023), et les
@@ -129,6 +138,24 @@ export async function changePollDaysAction(_previous: FormState, form: FormData)
   );
   const publicId = form.get('publicId');
   if (state?.error?.code === 'DAY_HAS_VOTES' && typeof publicId === 'string') revalidatePath(`/s/${publicId}`);
+  return state;
+}
+
+/**
+ * Les horaires ajoutés, retirés et corrigés depuis l'éditeur du créateur, d'un
+ * seul envoi (spécification 003). Refusé parce qu'un horaire vient d'être
+ * coché, l'envoi relit quand même la page : le créateur le voit verrouillé.
+ */
+export async function changePollSlotsAction(_previous: FormState, form: FormData): Promise<FormState> {
+  const state = await ownerAction(
+    form,
+    changePollSlotsSchema,
+    (ownerId, input) => changePollSlots(ownerId, input.publicId, input, parisClock(new Date())),
+    'poll',
+    { arrays: ['add', 'remove', 'durations'] },
+  );
+  const publicId = form.get('publicId');
+  if (state?.error?.code === 'SLOT_HAS_VOTES' && typeof publicId === 'string') revalidatePath(`/s/${publicId}`);
   return state;
 }
 

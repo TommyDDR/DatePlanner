@@ -125,3 +125,67 @@ describe('createPollAction', () => {
     expect(refused.state?.error).toMatchObject({ code: 'RATE_LIMITED' });
   });
 });
+
+/** Créer un sondage à horaires (spécification 003, FR-001 à FR-006). */
+describe('horaires', () => {
+  const FRIDAY = dayFromToday(3);
+  const SATURDAY = dayFromToday(4);
+  const at = (day: string, time: string) => `${day}T${time}`;
+
+  async function stored() {
+    const slots = await prisma.pollSlot.findMany({ orderBy: { startMinute: 'asc' }, include: { pollDay: true } });
+    return slots
+      .map((slot) => [slot.pollDay.day.toISOString().slice(0, 10), slot.startMinute, slot.durationMinutes] as const)
+      .sort((a, b) => (a[0] < b[0] ? -1 : a[0] > b[0] ? 1 : a[1] - b[1]));
+  }
+
+  it('crée l’exemple de la spécification : vendredi 19 h, samedi 10 h ou samedi 16 h', async () => {
+    await signIn();
+    const result = await submit({
+      title: 'Dîner',
+      days: [FRIDAY, SATURDAY],
+      slots: [at(SATURDAY, '16:00/120'), at(FRIDAY, '19:00'), at(SATURDAY, '10:00')],
+    });
+    expect(result.redirect).toMatch(/^\/s\//);
+    expect(await stored()).toEqual([
+      [FRIDAY, 1140, null],
+      [SATURDAY, 600, null],
+      [SATURDAY, 960, 120],
+    ]);
+  });
+
+  it('crée sans horaire un sondage de jours entiers, comme avant (FR-002)', async () => {
+    await signIn();
+    await submit({ title: 'Dîner', days: [FRIDAY, SATURDAY] });
+    expect(await prisma.poll.count()).toBe(1);
+    expect(await prisma.pollSlot.count()).toBe(0);
+  });
+
+  it('mêle un jour entier et un jour à horaires (FR-005)', async () => {
+    await signIn();
+    await submit({ title: 'Dîner', days: [FRIDAY, SATURDAY], slots: [at(SATURDAY, '18:00')] });
+    expect(await stored()).toEqual([[SATURDAY, 1080, null]]);
+    expect(await prisma.pollDay.count()).toBe(2);
+  });
+
+  it.each([
+    ['un horaire sur un jour qui n’est pas proposé', () => [at(dayFromToday(9), '10:00')], 'Un des horaires est invalide.'],
+    ['deux fois la même heure le même jour', () => [at(SATURDAY, '10:00'), at(SATURDAY, '10:00/60')], 'Ce jour propose déjà cet horaire.'],
+    [
+      'un neuvième horaire',
+      () => Array.from({ length: 9 }, (_, index) => at(SATURDAY, `${String(8 + index).padStart(2, '0')}:00`)),
+      'Un jour propose au plus 8 horaires.',
+    ],
+    ['une durée de quatre minutes', () => [at(SATURDAY, '10:00/4')], 'La durée va de 5 minutes à 24 heures.'],
+    ['une heure déjà passée aujourd’hui', () => [at(dayFromToday(0), '00:00')], 'Un horaire déjà passé ne peut pas être choisi.'],
+    ['une heure qui n’existe pas', () => [at(SATURDAY, '25:00')], 'Un des horaires est invalide.'],
+  ])('refuse %s, et ne crée rien', async (_label, slots, message) => {
+    await signIn();
+    const result = await submit({ title: 'Dîner', days: [dayFromToday(0), FRIDAY, SATURDAY], slots: slots() });
+    expect(result.state?.error).toMatchObject({ code: 'VALIDATION', fields: { slots: message } });
+    // Le moindre horaire refusé refuse toute la création.
+    expect(await prisma.poll.count()).toBe(0);
+    // La saisie est rendue au formulaire.
+    expect(result.state?.values?.slots).toEqual(slots());
+  });
+});

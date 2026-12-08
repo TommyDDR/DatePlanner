@@ -53,7 +53,7 @@ export default function PrivacyPage() {
             et, si vous vous connectez avec Google, l’identifiant de votre compte Google.
           </li>
           <li>
-            Sondages : titre, description, jours proposés, options choisies, dates retenues, et le compte qui l’a créé.
+            Sondages : titre, description, jours proposés et leurs horaires, options choisies, dates retenues, et le compte qui l’a créé.
           </li>
           <li>
             Réponses : votre compte ou le pseudo que vous choisissez, les jours que vous cochez et la date de la

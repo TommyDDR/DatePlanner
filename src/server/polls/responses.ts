@@ -1,18 +1,20 @@
 import { Prisma } from '@prisma/client';
 import { fail, ok, type ActionResult } from '@/lib/action-result';
-import { dayFromDate, type Day } from '@/lib/paris-day';
-import { validateResponseDays } from '@/lib/poll-rules';
+import { dayFromDate } from '@/lib/paris-day';
+import { resolveVotes, validateChoices, type StoredVote } from '@/lib/poll-rules';
+import type { ParisClock } from '@/lib/slots';
 import { RULE_MESSAGES } from '@/lib/validation';
 import { prisma, type Tx } from '@/server/db/client';
 import { scheduleOwnerDigest } from '@/server/notifications/digest';
 import { deliverSoon } from '@/server/notifications/outbox';
 
 /**
- * Réponses à un sondage (FR-013 à FR-019).
+ * Réponses à un sondage (FR-013 à FR-019 ; spécification 003, FR-008 à FR-015).
  *
- * Tout ce que l'interface empêche - jour non proposé ou passé, sondage clos,
- * compte exigé - est revérifié ICI, dans la transaction qui écrit les votes
- * (constitution II). Le moindre jour invalide refuse toute la réponse.
+ * Tout ce que l'interface empêche - jour ou horaire non proposé ou passé,
+ * sondage clos, compte exigé - est revérifié ICI, dans la transaction qui
+ * écrit les votes (constitution II), à l'heure de Paris lue par le serveur. La
+ * moindre proposition invalide refuse toute la réponse.
  */
 
 /**
@@ -45,16 +47,16 @@ async function lockPoll(tx: Tx, publicId: string): Promise<LockedPoll | null> {
 export async function submitResponse(
   publicId: string,
   respondent: Respondent,
-  days: readonly string[],
+  choices: readonly string[],
   pseudonym: string | null,
-  today: Day,
+  clock: ParisClock,
 ): Promise<ActionResult<{ pollId: string; created: boolean }>> {
   // Deux soumissions simultanées du même répondant : la seconde bute sur
   // l'unicité, puis se rejoue en mise à jour.
   for (let attempt = 0; attempt < 2; attempt++) {
     try {
       const { result, digest } = await prisma.$transaction(async (tx) => {
-        const written = await writeResponse(tx, publicId, respondent, days, pseudonym, today);
+        const written = await writeResponse(tx, publicId, respondent, choices, pseudonym, clock);
         // Une NOUVELLE réponse programme le résumé du créateur (FR-041), dans
         // la même transaction : il n'existe que si la réponse existe. Sa
         // propre réponse ne le programme pas.
@@ -77,24 +79,43 @@ async function writeResponse(
   tx: Tx,
   publicId: string,
   respondent: Respondent,
-  days: readonly string[],
+  choices: readonly string[],
   pseudonym: string | null,
-  today: Day,
+  clock: ParisClock,
 ): Promise<ActionResult<{ pollId: string; created: boolean }>> {
   const poll = await lockPoll(tx, publicId);
   if (!poll) return fail({ code: 'NOT_FOUND' });
   if (poll.status !== 'OPEN') return fail({ code: 'POLL_CLOSED' });
   if (poll.require_account && respondent.kind !== 'user') return fail({ code: 'ACCOUNT_REQUIRED' });
 
-  const pollDays = await tx.pollDay.findMany({ where: { pollId: poll.id }, select: { id: true, day: true } });
-  const idByDay = new Map(pollDays.map((d) => [dayFromDate(d.day), d.id]));
-  const chosen = validateResponseDays(days, new Set(idByDay.keys()), today);
-  if (!chosen.ok) return fail({ code: 'VALIDATION', fields: { days: RULE_MESSAGES[chosen.error] } });
+  const pollDays = await tx.pollDay.findMany({
+    where: { pollId: poll.id },
+    select: { id: true, day: true, slots: { select: { id: true, startMinute: true } } },
+  });
+  const byDay = new Map(pollDays.map((d) => [dayFromDate(d.day), d]));
+  const structure = new Map(pollDays.map((d) => [dayFromDate(d.day), d.slots.map((slot) => slot.startMinute)]));
+  const chosen = validateChoices(choices, structure, clock);
+  if (!chosen.ok) {
+    // Un sondage de jours entiers garde son message : on n'y parle pas d'horaire.
+    const timed = pollDays.some((d) => d.slots.length > 0);
+    const error = chosen.error === 'no_choice' && !timed ? 'no_day' : chosen.error;
+    return fail({ code: 'VALIDATION', fields: { days: RULE_MESSAGES[error] } });
+  }
 
   const existing = await tx.response.findFirst({
     where: { pollId: poll.id, ...respondentFilter(respondent) },
-    select: { id: true },
+    select: {
+      id: true,
+      votes: { select: { pollDay: { select: { day: true } }, pollSlot: { select: { startMinute: true } } } },
+    },
   });
+  // Ce que la réponse portait décide de ce qu'elle garde : un vote sur une
+  // proposition passée, un vote de jour entier resté entier (FR-015, FR-025).
+  const stored: StoredVote[] = (existing?.votes ?? []).map((vote) => ({
+    day: dayFromDate(vote.pollDay.day),
+    minute: vote.pollSlot?.startMinute ?? null,
+  }));
+  const votes = resolveVotes(stored, chosen.value, structure, clock);
 
   let responseId: string;
   if (existing) {
@@ -118,7 +139,14 @@ async function writeResponse(
   }
 
   await tx.vote.createMany({
-    data: chosen.value.map((day) => ({ responseId, pollDayId: idByDay.get(day)! })),
+    data: votes.map(({ day, minute }) => {
+      const pollDay = byDay.get(day)!;
+      return {
+        responseId,
+        pollDayId: pollDay.id,
+        pollSlotId: minute === null ? null : pollDay.slots.find((slot) => slot.startMinute === minute)!.id,
+      };
+    }),
   });
   return ok({ pollId: poll.id, created: !existing });
 }

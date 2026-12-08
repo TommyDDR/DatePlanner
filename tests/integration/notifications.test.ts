@@ -236,3 +236,61 @@ describe('annonce de la date retenue', () => {
     expect(await composeEmail(announcement)).toBeNull();
   });
 });
+
+/** L'annonce d'une date retenue horaire (spécification 003, FR-023, contracts/emails.md). */
+describe('annonce d’un horaire retenu', () => {
+  const SATURDAY = dayFromToday(4);
+  const KEY = `${SATURDAY}T16:00`;
+
+  async function closedOnSlot() {
+    const owner = await createUser();
+    const poll = await createPoll({
+      owner,
+      days: [dayFromToday(3), SATURDAY],
+      slots: { [SATURDAY]: [600, { minute: 960, duration: 120 }] },
+    });
+    await createResponse({ poll, user: await createUser({ email: 'lea@example.test' }), days: [KEY] });
+    testCookies.set(SESSION.cookieName, await createSessionFor(owner.id));
+    await closePollAction(null, form({ publicId: poll.publicId, retainedDays: [KEY] }));
+    const announcement = await prisma.emailOutbox.findFirstOrThrow({ where: { template: 'RETAINED_DAY' } });
+    return { poll, announcement };
+  }
+
+  it('porte le jour, l’heure et la durée, à l’heure de Paris', async () => {
+    const { poll, announcement } = await closedOnSlot();
+    expect(announcement.payload).toEqual({ days: [KEY] });
+    const email = await composeEmail(announcement);
+    expect(email?.subject).toBe(`Date retenue pour « ${poll.title} » : ${formatLongDay(SATURDAY)} de 16 h à 18 h`);
+    expect(email?.text).toContain(`est le ${formatLongDay(SATURDAY)} de 16 h à 18 h (heure de Paris).`);
+  });
+
+  it('relit la durée au départ : corrigée depuis la clôture, elle part juste', async () => {
+    const { announcement } = await closedOnSlot();
+    await prisma.pollSlot.updateMany({ where: { startMinute: 960 }, data: { durationMinutes: null } });
+    const email = await composeEmail(announcement);
+    expect(email?.subject).toContain(`${formatLongDay(SATURDAY)} à 16 h`);
+    expect(email?.text).not.toContain('18 h');
+  });
+
+  it('n’envoie pas l’annonce quand l’horaire retenu a changé entre-temps', async () => {
+    const { poll, announcement } = await closedOnSlot();
+    await setRetainedDaysAction(null, form({ publicId: poll.publicId, retainedDays: [`${SATURDAY}T10:00`] }));
+    expect(await composeEmail(announcement)).toBeNull();
+    const latest = await prisma.emailOutbox.findFirstOrThrow({
+      where: { template: 'RETAINED_DAY' },
+      orderBy: { createdAt: 'desc' },
+    });
+    expect((await composeEmail(latest))?.subject).toContain('à 10 h');
+  });
+
+  it('ne parle pas d’heure pour un jour entier retenu', async () => {
+    const poll = await createPoll({ status: 'CLOSED' });
+    await retainDays(poll, [dayFromToday(4)]);
+    const entry = await prisma.emailOutbox.create({
+      data: { to: 'lea@example.test', template: 'RETAINED_DAY', pollId: poll.id, payload: { days: [dayFromToday(4)] } },
+    });
+    const email = await composeEmail(entry);
+    expect(email?.subject).toBe(`Date retenue pour « ${poll.title} » : ${formatLongDay(dayFromToday(4))}`);
+    expect(email?.text).not.toContain('heure de Paris');
+  });
+});

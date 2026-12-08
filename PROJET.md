@@ -22,6 +22,12 @@ dans `specs/001-date-poll/`.
   votes des autres tant que le sondage accepte des réponses.
 - **Meilleures dates** (décision 049) : la liste sous le calendrier montre
   les cinq jours les plus votés, les autres repliés.
+- **Fonctionnalité 003, choix d'horaires** (décision 050) : le créateur
+  précise des horaires jour par jour (début, durée facultative, fin déduite),
+  à la création comme après le partage ; on vote par horaire, la synthèse et
+  la date retenue se lisent par proposition (`specs/003-choix-horaires/`). Un
+  jour sans horaire reste un jour entier : les sondages d'avant ne changent
+  pas.
 - **Administration** (décision 042) : compte déclaré dans `ADMIN_EMAILS`,
   menu « Administration », liste des utilisateurs avec suppression d'un compte
   et de ses sondages, liste complète des sondages paginée, triée et filtrée.
@@ -79,9 +85,11 @@ src/
     limits.ts              seaux anti-flood, session, appareil, flux, bornes d'un sondage, résumé, file
     retention.ts           durées de conservation (lues par la maintenance ET la politique)
   lib/                     modules PURS, sans base ni horloge implicite
-    poll-rules.ts          jours valides, réponse acceptable, retrait d'un jour
-    poll-state.ts          clore, rouvrir, dates retenues
-    availability.ts        synthèse : votes et votants par jour
+    poll-rules.ts          jours et horaires valides, propositions acceptables, votes à écrire (`resolveVotes`)
+    poll-state.ts          clore, rouvrir, propositions retenues
+    availability.ts        synthèse : votes et votants par proposition et par jour
+    slots.ts               horaires : clés de proposition, saisie d'une heure et d'une durée, fin, horloge de Paris
+    slots-draft.ts         brouillon de l'éditeur d'horaires, écart avec l'enregistré, « appliquer à tous »
     text.ts                pluriels, énumérations, libellé du compteur de participants
     digest.ts              contenu du résumé au créateur
     date-picker.ts         grille, plages, semaines, clavier du calendrier
@@ -92,7 +100,8 @@ src/
   server/
     db/client.ts           Prisma (adaptateur pg)
     auth/                  sessions, mots de passe, service de connexion, Google, appareil, compte
-    polls/                 création, lecture, réponses, édition, états, verrou du créateur
+    polls/                 création, lecture, réponses, édition (jours, horaires : `changePollSlots`), états,
+                           verrou du créateur
     admin/                 accès (`AdminUser`), comptes (liste, suppression), tous les sondages
     events/bus.ts          LISTEN/NOTIFY vers les flux SSE
     notifications/         file d'envoi, transport, composeurs (réinitialisation, résumé, dates retenues, inactivité)
@@ -102,7 +111,8 @@ src/
     s/[publicId]/          page d'un sondage, ses actions, ses sections (compteur, réponse, synthèse, créateur)
     admin/                 écrans « Utilisateurs » et « Tous les sondages », suppression d'un compte
     api/                   flux, maintenance, santé, retour Google, désactivation du résumé
-  components/              calendrier, thème, formulaires, démonstration de l'accueil
+  components/              calendrier, éditeur d'horaires (`slot-editor`), cases d'un jour (`slot-choices`),
+                           thème, formulaires, démonstration de l'accueil
 prisma/                    schéma et migration (contraintes écrites à la main)
 tests/unit, tests/integration, e2e/
 deploy/, scripts/          unités systemd, Traefik, journald, snapshots ; sauvegarde et restauration ;
@@ -154,6 +164,26 @@ Le serveur décide (constitution II) :
   la relecture de page, jamais par une donnée ajoutée au flux.
 - Les résultats masqués avant le vote (`seesResults`, décision 048) le sont au
   rendu serveur : la synthèse ne part pas vers qui n'a pas à la voir.
+- Un vote sans horaire (`vote.poll_slot_id` nul) est un vote de jour entier ;
+  si son jour a des horaires, il VAUT pour chacun, à la lecture
+  (`buildAvailability`, `getOwnResponse`, décision 050). Ajouter, corriger ou
+  retirer un horaire n'écrit JAMAIS dans `vote`.
+- Un horaire coché par un répondant, ou retenu, ne se retire pas :
+  `NOT EXISTS` dans l'ordre de suppression, puis les clés différées de `vote`
+  et `retained_day` vers `poll_slot(poll_day_id, id)`. L'unicité d'un vote et
+  d'une date retenue tient à deux index partiels écrits à la main dans
+  `0006_poll_slots` : Prisma ne les voit pas, ne pas les « réparer ».
+- Les heures sont des heures murales de Paris (`parisClock`), comparées en
+  couples (jour, minute), jamais en instants. Un horaire est passé à son heure
+  de début ; un jour entier, à la fin de son jour. À la mise à jour d'une
+  réponse, un vote sur une proposition passée est conservé (`resolveVotes`).
+- Les champs `days` (réponse) et `retainedDays` (clôture) portent des clés de
+  PROPOSITION : `AAAA-MM-JJ`, ou `AAAA-MM-JJTHH:MM`. Un jour à horaires n'a pas
+  de clé de jour : le serveur la refuse.
+- Dans un `<fieldset>` en colonne, un bloc ajouté APRÈS le calendrier le fait
+  s'effondrer dans Chromium (requête de conteneur) : les horaires à départager
+  d'une date retenue sont rendus hors du `<fieldset>`
+  (`RetainedDaysPicker`, `e2e/time-slots.spec.ts`).
 
 Données (constitution IV) :
 
@@ -282,7 +312,28 @@ Fonctionnalité 002 (`specs/002-compteur-participants/spec.md`) :
 | 002 FR-007 | annoncé, sans voler le focus | `e2e/live-updates.spec.ts`, `e2e/accessibility.spec.ts` |
 | 002 FR-008 | un entier, aucune donnée en plus | `tests/integration/responses.test.ts` |
 
-Critères de succès mesurés : SC-003 (`e2e/live-updates.spec.ts`), SC-004
+Fonctionnalité 003 (`specs/003-choix-horaires/spec.md`) :
+
+| FR | Objet | Tests |
+|---|---|---|
+| 003 FR-001, FR-002, FR-005 | horaires facultatifs, jour par jour ; jours entiers et jours à horaires mêlés | `tests/integration/create-poll.test.ts`, `e2e/time-slots.spec.ts` |
+| 003 FR-003, FR-030, FR-033 | début, durée facultative, fin déduite, écriture d'une heure | `tests/unit/slots.test.ts`, `e2e/time-slots.spec.ts` |
+| 003 FR-004, FR-006, FR-034 | pas de doublon de début, huit au plus, durée bornée, refus serveur | `tests/unit/poll-rules.test.ts`, `tests/unit/slots-draft.test.ts`, `tests/integration/create-poll.test.ts`, `tests/integration/schema-constraints.test.ts` |
+| 003 FR-007 | appliquer à tous les jours | `tests/unit/slots-draft.test.ts`, `e2e/time-slots.spec.ts` |
+| 003 FR-008, FR-012, FR-014 | propositions cochées, refus total | `tests/unit/poll-rules.test.ts`, `tests/integration/responses.test.ts`, `e2e/time-slots.spec.ts` |
+| 003 FR-009 à FR-011 | horaires lisibles, un geste pour un horaire unique, volet pour plusieurs | `tests/unit/slot-components.test.ts`, `e2e/time-slots.spec.ts` |
+| 003 FR-013 | horaire passé à son heure, à Paris | `tests/unit/slots.test.ts`, `tests/unit/slot-components.test.ts`, `e2e/time-slots.spec.ts` |
+| 003 FR-015, FR-025 | votes à écrire, vote hérité du jour entier | `tests/unit/poll-rules.test.ts`, `tests/integration/responses.test.ts`, `tests/integration/poll-owner.test.ts`, `e2e/time-slots.spec.ts` |
+| 003 FR-016, FR-031 | sondage sans horaire inchangé | `tests/unit/availability.test.ts`, `tests/integration/responses.test.ts`, `tests/integration/schema-constraints.test.ts`, `e2e/time-slots.spec.ts` |
+| 003 FR-017 à FR-020 | votes par proposition, pastille du meilleur horaire, direct, résultats masqués | `tests/unit/availability.test.ts`, `tests/unit/slot-components.test.ts`, `e2e/time-slots.spec.ts` |
+| 003 FR-021 | un participant par réponse | `tests/integration/responses.test.ts`, `tests/integration/poll-owner.test.ts` |
+| 003 FR-022, FR-023 | proposition retenue, heure affichée et annoncée | `tests/unit/poll-state.test.ts`, `tests/integration/poll-owner.test.ts`, `tests/integration/notifications.test.ts`, `e2e/time-slots.spec.ts` |
+| 003 FR-024, FR-026, FR-028, FR-032, FR-036 | horaires après le partage, retrait protégé, durée corrigible, droits | `tests/integration/poll-owner.test.ts`, `e2e/time-slots.spec.ts` |
+| 003 FR-027 | « du nouveau » sur un changement d'horaires | `tests/integration/poll-news.test.ts` |
+| 003 FR-029 | clavier, doigt, axe, 320 px | `e2e/time-slots.spec.ts` |
+| 003 FR-035 | champs explicites et tolérants | `tests/unit/slots.test.ts`, `e2e/time-slots.spec.ts` |
+
+Critères de succès mesurés : 003 SC-009 (`tests/integration/performance.test.ts`), SC-003 (`e2e/live-updates.spec.ts`), SC-004
 (`tests/integration/responses.test.ts`), SC-005
 (`tests/integration/performance.test.ts`, `e2e/performance.spec.ts` sur un
 build de production, décision 040), SC-006

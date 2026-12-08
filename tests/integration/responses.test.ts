@@ -2,10 +2,18 @@ import { beforeEach, describe, expect, it } from 'vitest';
 import { DEVICE, RATE_LIMITS, SESSION } from '@/config/limits';
 import { prisma } from '@/server/db/client';
 import { submitResponseAction, withdrawResponseAction } from '@/app/s/[publicId]/actions';
-import { getPollByPublicId, listOwnerPolls } from '@/server/polls/read';
+import { getOwnResponse, getPollByPublicId, listOwnerPolls } from '@/server/polls/read';
 import { setTestHeaders, testCookies } from '../setup';
 import { resetDatabase } from '../helpers/db';
-import { createPoll, createResponse, createSessionFor, createUser, dayFromToday } from '../helpers/factories';
+import {
+  createPoll,
+  createResponse,
+  createSessionFor,
+  createUser,
+  dayFromToday,
+  sha256 as sha256Of,
+  votesOf as storedVotes,
+} from '../helpers/factories';
 
 /** Répondre à un sondage (FR-013 à FR-019, FR-040, SC-004). */
 
@@ -206,5 +214,139 @@ describe('nombre de participants (spécification 002)', () => {
 
     expect(await withdraw(poll.publicId)).toMatchObject({ done: true });
     expect((await getPollByPublicId(poll.publicId))?.respondents).toBe(0);
+  });
+});
+
+/** Répondre par horaire (spécification 003, FR-008, FR-012 à FR-016, FR-021). */
+describe('horaires', () => {
+  const FRIDAY = dayFromToday(3);
+  const SATURDAY = dayFromToday(4);
+  const at = (day: string, time: string) => `${day}T${time}`;
+  /** L'exemple de la spécification : vendredi 19 h, samedi 10 h ou samedi 16 h. */
+  const timedPoll = () =>
+    createPoll({
+      days: [FRIDAY, SATURDAY],
+      slots: { [FRIDAY]: [1140], [SATURDAY]: [600, { minute: 960, duration: 120 }] },
+    });
+
+  it('enregistre un vote par horaire coché, et les relit', async () => {
+    const poll = await timedPoll();
+    const user = await signIn();
+    const result = await submit({ publicId: poll.publicId, days: [at(FRIDAY, '19:00'), at(SATURDAY, '16:00')] });
+    expect(result).toMatchObject({ done: true });
+    const response = await prisma.response.findFirstOrThrow();
+    expect(await storedVotes(response.id)).toEqual([at(FRIDAY, '19:00'), at(SATURDAY, '16:00')]);
+
+    const view = (await getPollByPublicId(poll.publicId))!;
+    expect(view.slots).toEqual({
+      [FRIDAY]: [{ minute: 1140, duration: null }],
+      [SATURDAY]: [
+        { minute: 600, duration: null },
+        { minute: 960, duration: 120 },
+      ],
+    });
+    expect(await getOwnResponse(poll.id, { userId: user.id }, view.slots)).toEqual({
+      pseudonym: null,
+      choices: [at(FRIDAY, '19:00'), at(SATURDAY, '16:00')],
+    });
+  });
+
+  it('remplace les horaires à la mise à jour, sans créer une seconde réponse', async () => {
+    const poll = await timedPoll();
+    await submit({ publicId: poll.publicId, pseudonym: 'Léa', days: [at(FRIDAY, '19:00'), at(SATURDAY, '16:00')] });
+    await submit({ publicId: poll.publicId, pseudonym: 'Léa', days: [at(SATURDAY, '10:00')] });
+    const responses = await prisma.response.findMany();
+    expect(responses).toHaveLength(1);
+    expect(await storedVotes(responses[0]!.id)).toEqual([at(SATURDAY, '10:00')]);
+  });
+
+  it('compte un participant, quel que soit le nombre d’horaires cochés (FR-021)', async () => {
+    const poll = await timedPoll();
+    await submit({
+      publicId: poll.publicId,
+      pseudonym: 'Léa',
+      days: [at(FRIDAY, '19:00'), at(SATURDAY, '10:00'), at(SATURDAY, '16:00')],
+    });
+    expect((await getPollByPublicId(poll.publicId))!.respondents).toBe(1);
+  });
+
+  it.each([
+    ['le jour seul d’un jour à horaires', (d: { saturday: string }) => [d.saturday]],
+    ['un horaire que le sondage ne propose pas', (d: { saturday: string }) => [`${d.saturday}T14:00`]],
+    ['un horaire sur un jour étranger au sondage', () => [`${dayFromToday(9)}T10:00`]],
+  ])('refuse %s, et toute la réponse avec', async (_label, bad) => {
+    const poll = await timedPoll();
+    await submit({ publicId: poll.publicId, pseudonym: 'Léa', days: [at(FRIDAY, '19:00')] });
+    const before = await prisma.response.findFirstOrThrow();
+
+    const result = await submit({
+      publicId: poll.publicId,
+      pseudonym: 'Léa',
+      days: [at(SATURDAY, '16:00'), ...bad({ saturday: SATURDAY })],
+    });
+    expect(result?.error).toMatchObject({
+      code: 'VALIDATION',
+      fields: { days: 'Un des jours ou horaires choisis ne fait plus partie du sondage.' },
+    });
+    // La réponse déjà donnée est intacte : on n'enregistre pas une partie de l'envoi.
+    expect(await storedVotes(before.id)).toEqual([at(FRIDAY, '19:00')]);
+  });
+
+  it('refuse une réponse sans proposition, en parlant d’horaires', async () => {
+    const poll = await timedPoll();
+    const result = await submit({ publicId: poll.publicId, pseudonym: 'Léa', days: [] });
+    expect(result?.error).toMatchObject({
+      code: 'VALIDATION',
+      fields: { days: 'Choisissez au moins un jour ou un horaire.' },
+    });
+    expect(await prisma.response.count()).toBe(0);
+  });
+
+  it('refuse un horaire déjà passé, même envoyé hors de l’interface (FR-014)', async () => {
+    const today = dayFromToday(0);
+    // Minuit est passé dès la première minute du jour ; un jour à venir garde le sondage ouvert.
+    const poll = await createPoll({ days: [today, FRIDAY], slots: { [today]: [0], [FRIDAY]: [1140] } });
+    const result = await submit({ publicId: poll.publicId, pseudonym: 'Léa', days: [at(today, '00:00'), at(FRIDAY, '19:00')] });
+    expect(result?.error).toMatchObject({
+      code: 'VALIDATION',
+      fields: { days: 'Un horaire déjà passé ne peut pas être choisi.' },
+    });
+    expect(await prisma.response.count()).toBe(0);
+  });
+
+  it('garde à la mise à jour le vote sur un horaire devenu passé', async () => {
+    const today = dayFromToday(0);
+    const poll = await createPoll({ days: [today, FRIDAY], slots: { [today]: [0], [FRIDAY]: [1140] } });
+    // Un vote donné quand l'horaire était encore à venir.
+    const response = await createResponse({ poll, pseudonym: 'Léa', deviceTokenHash: sha256Of('appareil-lea'), days: [at(today, '00:00')] });
+    testCookies.set(DEVICE.cookieName, 'appareil-lea');
+
+    expect(await submit({ publicId: poll.publicId, pseudonym: 'Léa', days: [at(FRIDAY, '19:00')] })).toMatchObject({ done: true });
+    expect(await prisma.response.count()).toBe(1);
+    expect(await storedVotes(response.id)).toEqual([at(today, '00:00'), at(FRIDAY, '19:00')]);
+  });
+
+  it('garde de même le vote sur un jour entier passé', async () => {
+    const yesterday = dayFromToday(-1);
+    const poll = await createPoll({ days: [yesterday, FRIDAY] });
+    const response = await createResponse({ poll, pseudonym: 'Léa', deviceTokenHash: sha256Of('appareil-lea'), days: [yesterday] });
+    testCookies.set(DEVICE.cookieName, 'appareil-lea');
+
+    await submit({ publicId: poll.publicId, pseudonym: 'Léa', days: [FRIDAY] });
+    expect(await storedVotes(response.id)).toEqual([yesterday, FRIDAY]);
+  });
+
+  it('laisse un sondage de jours entiers se remplir comme avant (FR-016)', async () => {
+    const poll = await createPoll();
+    await submit({ publicId: poll.publicId, pseudonym: 'Léa', days: [dayFromToday(3), dayFromToday(5)] });
+    const response = await prisma.response.findFirstOrThrow();
+    expect(await storedVotes(response.id)).toEqual([dayFromToday(3), dayFromToday(5)]);
+    expect(await prisma.vote.count({ where: { pollSlotId: { not: null } } })).toBe(0);
+    // Un horaire n'y est pas une proposition.
+    const result = await submit({ publicId: poll.publicId, pseudonym: 'Léa', days: [at(dayFromToday(3), '10:00')] });
+    expect(result?.error).toMatchObject({ code: 'VALIDATION' });
+    // Et « au moins un jour » s'y dit comme avant.
+    const empty = await submit({ publicId: poll.publicId, pseudonym: 'Léa', days: [] });
+    expect(empty?.error).toMatchObject({ fields: { days: 'Choisissez au moins un jour.' } });
   });
 });
