@@ -1,9 +1,9 @@
-import type { Day } from '@/lib/paris-day';
+import type { ChoiceKey } from '@/lib/slots';
 
 /**
- * États d'un sondage - module PUR (data-model.md, FR-026).
+ * États d'un sondage - module PUR (data-model.md, FR-026 ; spécification 003, FR-022).
  *
- *            close(dates?)                      setRetainedDays(dates)
+ *            close(dates?)                      setRetained(dates)
  *   OPEN ─────────────────▶ CLOSED ◀──────────────────────────────┐
  *    ▲                        │  └─────────────────────────────────┘
  *    └────── reopen() ────────┘   (rouvrir efface les dates retenues)
@@ -17,34 +17,39 @@ import type { Day } from '@/lib/paris-day';
  * dates inchangées, ou toutes retirées, ne s'annoncent pas.
  */
 
-export type PollState = { status: 'OPEN' | 'CLOSED'; retainedDays: readonly Day[] };
+export type PollState = { status: 'OPEN' | 'CLOSED'; retained: readonly ChoiceKey[] };
 
 export type Transition =
-  | { kind: 'close'; retainedDays?: readonly Day[] }
-  | { kind: 'setRetainedDays'; retainedDays: readonly Day[] }
+  | { kind: 'close'; retained?: readonly ChoiceKey[] }
+  | { kind: 'setRetained'; retained: readonly ChoiceKey[] }
   | { kind: 'reopen' };
 
-/** Ce que la transition doit savoir du sondage : ses jours, et s'il retient plusieurs dates. */
-export type PollFrame = { days: ReadonlySet<Day>; multiple: boolean };
+/**
+ * Ce que la transition doit savoir du sondage : ses PROPOSITIONS - un jour
+ * entier par sa clé, un jour à horaires par celles de ses horaires, jamais par
+ * la sienne : on n'y retient pas le jour sans heure -, et s'il retient
+ * plusieurs dates.
+ */
+export type PollFrame = { propositions: ReadonlySet<ChoiceKey>; multiple: boolean };
 
 export type TransitionResult =
-  | { ok: true; next: PollState; announce: Day[] | null }
-  | { ok: false; error: 'INVALID_STATE' | 'NOT_A_POLL_DAY' | 'SINGLE_RETAINED_DAY' };
+  | { ok: true; next: PollState; announce: ChoiceKey[] | null }
+  | { ok: false; error: 'INVALID_STATE' | 'NOT_A_PROPOSITION' | 'SINGLE_RETAINED_DAY' };
 
 export function applyTransition(state: PollState, transition: Transition, frame: PollFrame): TransitionResult {
   switch (transition.kind) {
     case 'close':
-    case 'setRetainedDays': {
+    case 'setRetained': {
       if (state.status !== (transition.kind === 'close' ? 'OPEN' : 'CLOSED')) return { ok: false, error: 'INVALID_STATE' };
-      const days = [...new Set(transition.retainedDays ?? [])].sort();
-      if (days.some((day) => !frame.days.has(day))) return { ok: false, error: 'NOT_A_POLL_DAY' };
+      const days = [...new Set(transition.retained ?? [])].sort();
+      if (days.some((day) => !frame.propositions.has(day))) return { ok: false, error: 'NOT_A_PROPOSITION' };
       if (days.length > 1 && !frame.multiple) return { ok: false, error: 'SINGLE_RETAINED_DAY' };
-      const changed = days.join(',') !== [...state.retainedDays].sort().join(',');
-      return { ok: true, next: { status: 'CLOSED', retainedDays: days }, announce: changed && days.length > 0 ? days : null };
+      const changed = days.join(',') !== [...state.retained].sort().join(',');
+      return { ok: true, next: { status: 'CLOSED', retained: days }, announce: changed && days.length > 0 ? days : null };
     }
     case 'reopen': {
       if (state.status !== 'CLOSED') return { ok: false, error: 'INVALID_STATE' };
-      return { ok: true, next: { status: 'OPEN', retainedDays: [] }, announce: null };
+      return { ok: true, next: { status: 'OPEN', retained: [] }, announce: null };
     }
   }
 }

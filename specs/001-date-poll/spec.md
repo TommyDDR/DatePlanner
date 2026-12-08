@@ -671,8 +671,9 @@ liste des utilisateurs : ses sondages répondent « sondage introuvable ».
   modère son propre sondage (FR-039, FR-040) ; l'administrateur du service
   modère les comptes (FR-046 à FR-048), sans rôle en base : son adresse est
   déclarée dans la configuration du serveur.
-- **Jours entiers** : un sondage porte sur des jours, sans heures ni créneaux ;
-  « aujourd'hui » s'entend à l'heure de Paris.
+- **Jours entiers** : un sondage porte sur des jours, sans heures ni créneaux,
+  sauf horaires précisés par le créateur, jour par jour (spécification 003,
+  `specs/003-choix-horaires/`) ; « aujourd'hui » s'entend à l'heure de Paris.
 - **Vote binaire** : un répondant coche les jours qui lui conviennent ; pas de
   réponse « peut-être » ni de préférence graduée.
 - **Confidentialité par le lien** : quiconque a le lien voit le sondage et le

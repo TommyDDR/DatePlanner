@@ -165,18 +165,43 @@ model PollDay {
   pollId String   @map("poll_id") @db.Uuid
   day    DateTime @db.Date
 
-  poll     Poll         @relation(fields: [pollId], references: [id], onDelete: Cascade)
+  poll     Poll          @relation(fields: [pollId], references: [id], onDelete: Cascade)
+  /// Les horaires de ce jour ; aucun : un jour entier (spécification 003).
+  slots    PollSlot[]
   votes    Vote[]
-  retained RetainedDay?
+  /// Le jour retenu, ou ses horaires retenus : plusieurs si le sondage le permet.
+  retained RetainedDay[]
 
   @@unique([pollId, day])
   @@unique([pollId, id])
   @@map("poll_day")
 }
 
+/// Un horaire d'un jour proposé (spécification 003) : une heure de DÉBUT et
+/// une durée facultative, en heure murale de Paris. Le début fait l'identité
+/// de l'horaire dans son jour ; la durée n'est qu'une information.
+model PollSlot {
+  id              String @id @default(uuid()) @db.Uuid
+  pollDayId       String @map("poll_day_id") @db.Uuid
+  /// Minutes depuis minuit à Paris, 0 à 1439 (CHECK dans la migration).
+  startMinute     Int    @map("start_minute") @db.SmallInt
+  /// Nul, ou 5 à 1440 minutes (CHECK dans la migration).
+  durationMinutes Int?   @map("duration_minutes") @db.SmallInt
+
+  pollDay  PollDay       @relation(fields: [pollDayId], references: [id], onDelete: Cascade)
+  votes    Vote[]
+  retained RetainedDay[]
+
+  @@unique([pollDayId, startMinute])
+  /// La cible des clés de `Vote` et `RetainedDay` : un horaire DE CE jour.
+  @@unique([pollDayId, id])
+  @@map("poll_slot")
+}
+
 /// Un jour retenu d'un sondage clos : un seul, ou plusieurs si le sondage le
 /// permet (`multipleRetainedDays`, décision 039).
 model RetainedDay {
+  id         String     @id @default(uuid()) @db.Uuid
   pollId     String     @map("poll_id") @db.Uuid
   /// NoAction, rendue DIFFÉRÉE par la migration : un jour retenu ne se retire
   /// pas, mais la cascade d'un sondage ou d'un compte supprimé passe.
@@ -185,12 +210,17 @@ model RetainedDay {
   /// clé vers `poll(id, status)` : pas de jour retenu sur un sondage ouvert, et
   /// un sondage qui en a ne se rouvre pas sans les effacer.
   pollStatus PollStatus @default(CLOSED) @map("poll_status")
+  /// L'horaire retenu ; nul : le jour entier. Sur un jour à horaires, toujours
+  /// renseigné. Unicité par deux index partiels écrits dans la migration : un
+  /// jour entier retenu une fois, un horaire retenu une fois.
+  pollSlotId String?    @map("poll_slot_id") @db.Uuid
 
-  poll    Poll    @relation(fields: [pollId, pollStatus], references: [id, status], onDelete: Cascade, onUpdate: NoAction)
+  poll     Poll      @relation(fields: [pollId, pollStatus], references: [id, status], onDelete: Cascade, onUpdate: NoAction)
   /// Un jour DE CE sondage : clé composite vers `poll_day(poll_id, id)`.
-  pollDay PollDay @relation(fields: [pollId, pollDayId], references: [pollId, id], onDelete: NoAction, onUpdate: NoAction)
+  pollDay  PollDay   @relation(fields: [pollId, pollDayId], references: [pollId, id], onDelete: NoAction, onUpdate: NoAction)
+  /// Un horaire DE CE jour. NoAction, rendue DIFFÉRÉE par la migration.
+  pollSlot PollSlot? @relation(fields: [pollDayId, pollSlotId], references: [pollDayId, id], onDelete: NoAction, onUpdate: NoAction)
 
-  @@id([pollId, pollDayId])
   @@map("retained_day")
 }
 
@@ -220,16 +250,25 @@ model Response {
 }
 
 model Vote {
-  responseId String @map("response_id") @db.Uuid
+  id         String  @id @default(uuid()) @db.Uuid
+  responseId String  @map("response_id") @db.Uuid
   /// NoAction, rendue DIFFÉRÉE par la migration initiale : un jour voté ne se
   /// retire pas, mais la cascade d'un sondage ou d'un compte supprimé passe.
-  pollDayId  String @map("poll_day_id") @db.Uuid
+  pollDayId  String  @map("poll_day_id") @db.Uuid
+  /// L'horaire coché ; nul : un vote de JOUR ENTIER, qui vaut pour chaque
+  /// horaire de son jour s'il en reçoit (FR-025). Unicité par deux index
+  /// partiels écrits dans la migration : un vote de jour entier par réponse
+  /// et par jour, un vote par réponse et par horaire.
+  pollSlotId String? @map("poll_slot_id") @db.Uuid
 
-  response Response @relation(fields: [responseId], references: [id], onDelete: Cascade)
-  pollDay  PollDay  @relation(fields: [pollDayId], references: [id], onDelete: NoAction)
+  response Response  @relation(fields: [responseId], references: [id], onDelete: Cascade)
+  pollDay  PollDay   @relation(fields: [pollDayId], references: [id], onDelete: NoAction)
+  /// Un horaire DE CE jour. NoAction, rendue DIFFÉRÉE par la migration : un
+  /// horaire coché ne se retire pas, mais la cascade d'un sondage passe.
+  pollSlot PollSlot? @relation(fields: [pollDayId, pollSlotId], references: [pollDayId, id], onDelete: NoAction, onUpdate: NoAction)
 
-  @@id([responseId, pollDayId])
   @@index([pollDayId])
+  @@index([pollSlotId])
   @@map("vote")
 }
 

@@ -5,11 +5,19 @@ import { CopyLink } from '@/components/copy-link';
 import type { DayBadge } from '@/components/date-picker';
 import { LivePoll } from '@/components/live-poll';
 import { MarkSeen } from '@/components/mark-seen';
-import { formatLongDay, todayInParis } from '@/lib/paris-day';
-import { acceptsResponses, seesResults } from '@/lib/poll-rules';
+import { POLL_LIMITS } from '@/config/limits';
+import { votersSummary, type Availability, type Voter } from '@/lib/availability';
+import { acceptsChoices, seesResults } from '@/lib/poll-rules';
+import { durationOf, formatChoiceLong, formatSlot, parisClock, slotKey, startsByDay } from '@/lib/slots';
 import { readDeviceTokenHash } from '@/server/auth/device';
 import { getSessionUser } from '@/server/auth/session';
-import { getOwnResponse, getPollByPublicId, getPollSynthesis, listResponsesForOwner } from '@/server/polls/read';
+import {
+  getOwnResponse,
+  getPollByPublicId,
+  getPollSynthesis,
+  listResponsesForOwner,
+  listSlotLocks,
+} from '@/server/polls/read';
 import { AvailabilityList } from './_sections/availability-list';
 import { OwnerPanel } from './_sections/owner-panel';
 import { ParticipantCount } from './_sections/participant-count';
@@ -24,6 +32,28 @@ export async function generateMetadata({ params }: { params: Params }): Promise<
   return { title: poll ? poll.title : 'Introuvable', robots: { index: false, follow: false } };
 }
 
+const NO_VOTES: Availability = { choices: [], days: [] };
+
+/**
+ * Les votants qu'une bulle nomme, et combien d'autres elle ne nomme pas : le
+ * reste ne quitte pas le serveur. Un sondage de soixante jours à trois
+ * horaires et cent répondants ferait sinon voyager dix-huit mille noms pour
+ * n'en montrer que vingt par horaire (spécification 003, SC-009).
+ */
+function bounded(voters: readonly Voter[], limit: number = POLL_LIMITS.votersShown): { voters: Voter[]; others: number } {
+  const { shown, others } = votersSummary(voters, limit);
+  return { voters: shown, others };
+}
+
+/**
+ * Une bulle nomme une vingtaine de personnes, qu'elle porte un jour entier ou
+ * plusieurs horaires : ceux-ci se partagent la place, trois noms au moins
+ * chacun.
+ */
+function perGroup(groups: number): number {
+  return Math.max(3, Math.ceil(POLL_LIMITS.votersShown / groups));
+}
+
 export default async function PollPage({ params, searchParams }: { params: Params; searchParams: SearchParams }) {
   const [{ publicId }, query] = await Promise.all([params, searchParams]);
   const poll = await getPollByPublicId(publicId);
@@ -32,30 +62,53 @@ export default async function PollPage({ params, searchParams }: { params: Param
   const user = await getSessionUser();
   const isOwner = user?.id === poll.ownerId;
   const shareUrl = `${SITE_URL}/s/${poll.publicId}`;
-  const today = todayInParis(new Date());
+  // L'heure de Paris, lue une fois : un horaire dont l'heure est atteinte est passé.
+  const clock = parisClock(new Date());
+  const today = clock.day;
+  const structure = new Map(poll.days.map((day) => [day, [] as number[]]));
+  for (const [day, starts] of startsByDay(poll.slots)) structure.set(day, starts);
 
   // Connecté : la réponse du compte ; sans session : celle de l'appareil.
   const deviceTokenHash = user ? null : await readDeviceTokenHash();
   const [own, synthesis] = await Promise.all([
-    getOwnResponse(poll.id, user ? { userId: user.id } : deviceTokenHash ? { deviceTokenHash } : null),
-    getPollSynthesis(poll.id),
+    getOwnResponse(poll.id, user ? { userId: user.id } : deviceTokenHash ? { deviceTokenHash } : null, poll.slots),
+    getPollSynthesis(poll.id, poll.slots),
   ]);
-  const accepting = acceptsResponses(poll.status, poll.days, today);
+  const accepting = acceptsChoices(poll.status, structure, clock);
   // Résultats masqués avant le vote (décision 048) : rien de la synthèse ne
   // quitte le serveur, ni pastille ni nom.
   const resultsVisible = seesResults(
     { resultsBeforeVote: poll.resultsBeforeVote, accepting },
     { isOwner, hasResponded: own !== null },
   );
-  const availability = resultsVisible ? synthesis : [];
+  const availability = resultsVisible ? synthesis : NO_VOTES;
 
   const badges: Record<string, DayBadge> = Object.fromEntries(
-    availability.map(({ day, count, voters }) => [day, { count, voters }]),
+    availability.days.map(({ day, count, voters, groups }) => [
+      day,
+      {
+        count,
+        ...bounded(voters),
+        // Un jour à horaires : ses votants, horaire par horaire (FR-018).
+        groups: groups?.map((group) => ({
+          label: formatSlot({ minute: group.minute, duration: durationOf(poll.slots, slotKey(day, group.minute)) }),
+          count: group.count,
+          ...bounded(group.voters, perGroup(groups.length)),
+        })),
+      },
+    ]),
   );
+  // Les votes de chaque horaire, pour les cases de « Horaires proposés ».
+  const slotCounts: Record<string, Record<number, number>> = {};
+  for (const choice of availability.choices) {
+    if (choice.minute !== null) (slotCounts[choice.day] ??= {})[choice.minute] = choice.count;
+  }
   const markedMonths = [...new Set(poll.days.map((day) => day.slice(0, 7)))];
   const created = isOwner && query.cree === '1';
   // Les réponses à modérer : lues pour le SEUL créateur, filtre dans la requête.
   const moderated = isOwner && user ? await listResponsesForOwner(user.id, poll.id) : [];
+  // Les horaires qu'un répondant a cochés lui-même, et ne se retirent donc plus : pour le SEUL créateur.
+  const slotLocks = isOwner && user ? await listSlotLocks(user.id, poll.id) : {};
   // Le créateur et un répondant connecté retrouvent ce sondage dans « Mes sondages ».
   const listed = user !== null && (isOwner || own !== null);
 
@@ -92,15 +145,15 @@ export default async function PollPage({ params, searchParams }: { params: Param
           className="flex flex-col gap-1 rounded-[var(--radius-card)] border border-[var(--color-rule-strong)] p-4 sm:flex-row sm:items-center sm:gap-4"
         >
           <p className="label-tech">Sondage clos</p>
-          {poll.retainedDays.length > 0 ? (
+          {poll.retained.length > 0 ? (
             <p className="flex flex-wrap items-center gap-2">
-              {poll.retainedDays.length > 1 ? 'Dates retenues :' : 'Date retenue :'}
-              {poll.retainedDays.map((day) => (
+              {poll.retained.length > 1 ? 'Dates retenues :' : 'Date retenue :'}
+              {poll.retained.map((key) => (
                 <span
-                  key={day}
+                  key={key}
                   className="rounded-full bg-[var(--color-retained)] px-3 py-1 font-semibold text-[var(--color-on-retained)] first-letter:uppercase"
                 >
-                  {formatLongDay(day)}
+                  {formatChoiceLong(key, durationOf(poll.slots, key))}
                 </span>
               ))}
             </p>
@@ -117,13 +170,15 @@ export default async function PollPage({ params, searchParams }: { params: Param
         <ResponseForm
           publicId={poll.publicId}
           pollDays={poll.days}
-          today={today}
+          slots={poll.slots}
+          clock={clock}
           accepting={accepting}
           closed={poll.status === 'CLOSED'}
           requireAccount={poll.requireAccount}
           user={user ? { displayName: user.displayName } : null}
           existing={own}
           badges={badges}
+          slotCounts={slotCounts}
           resultsVisible={resultsVisible}
           markedMonths={markedMonths}
           retainedDays={poll.retainedDays}
@@ -135,7 +190,7 @@ export default async function PollPage({ params, searchParams }: { params: Param
           Meilleures dates
         </h2>
         {resultsVisible ? (
-          <AvailabilityList availability={availability} retainedDays={poll.retainedDays} />
+          <AvailabilityList availability={availability.choices} retained={poll.retained} slots={poll.slots} />
         ) : (
           <p className="text-sm text-[var(--color-text-muted)]" data-testid="resultats-masques">
             Les réponses des autres s’afficheront une fois la vôtre enregistrée.
@@ -150,8 +205,12 @@ export default async function PollPage({ params, searchParams }: { params: Param
           title={poll.title}
           description={poll.description}
           status={poll.status}
-          retainedDays={poll.retainedDays}
+          retained={poll.retained}
           days={poll.days}
+          slots={poll.slots}
+          slotLocks={slotLocks}
+          slotCounts={slotCounts}
+          clock={clock}
           badges={badges}
           responses={moderated.map(({ id, name, account }) => ({ id, name, account }))}
           requireAccount={poll.requireAccount}

@@ -3,6 +3,10 @@
 Ce que chaque adresse montre, à qui, et ce qu'elle refuse. Les mutations déclenchées depuis
 ces pages sont décrites dans [server-actions.md](server-actions.md).
 
+**Choix d'horaires (spécification 003)** : l'éditeur d'horaires de `/nouveau`, la réponse par
+horaire, les votes par proposition et la section « Horaires » du panneau du créateur sont
+décrits dans [003 pages](../../003-choix-horaires/contracts/pages.md).
+
 Règles communes : HTTPS seul ; thème posé avant la première peinture ; en-tête avec marque,
 bascule de thème et accès au compte, et menu « Administration » pour un administrateur ; pied de page vers les pages légales. « Introuvable » =
 page 404 ordinaire, identique qu'un objet n'existe pas ou soit refusé.

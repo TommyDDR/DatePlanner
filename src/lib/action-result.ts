@@ -1,9 +1,13 @@
+import { formatChoiceLong } from '@/lib/slots';
+
 /**
  * Résultat d'une action serveur (contracts/server-actions.md).
  *
  * `NOT_FOUND` couvre à la fois l'absent et le refusé : ils sont
  * indiscernables pour qui les reçoit (FR-028, constitution I).
  */
+
+const capitalize = (text: string) => text.charAt(0).toUpperCase() + text.slice(1);
 
 export type ActionError =
   | { code: 'VALIDATION'; fields: Record<string, string> }
@@ -12,6 +16,7 @@ export type ActionError =
   | { code: 'POLL_CLOSED' }
   | { code: 'ACCOUNT_REQUIRED' }
   | { code: 'DAY_HAS_VOTES'; day: string }
+  | { code: 'SLOT_HAS_VOTES'; slot: string }
   | { code: 'LAST_DAY' }
   | { code: 'AUTH_FAILED' }
   | { code: 'REAUTH_REQUIRED' };
@@ -50,6 +55,8 @@ export function errorMessage(error: ActionError): string {
       return 'Connectez-vous pour répondre à ce sondage.';
     case 'DAY_HAS_VOTES':
       return 'Ce jour a déjà reçu des votes : il ne peut plus être retiré.';
+    case 'SLOT_HAS_VOTES':
+      return `${capitalize(formatChoiceLong(error.slot))} vient d’être choisi par un répondant : cet horaire ne peut plus être retiré.`;
     case 'LAST_DAY':
       return 'Un sondage garde au moins un jour.';
     case 'AUTH_FAILED':

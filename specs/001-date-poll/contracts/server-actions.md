@@ -31,6 +31,12 @@ type ActionError =
 
 Types communs : `Day` = `AAAA-MM-JJ` ; `PublicId` = 22 caractères `[A-Za-z0-9_-]`.
 
+**Choix d'horaires (spécification 003)** : `createPoll` reçoit aussi `slots` ; `submitResponse.days`,
+`closePoll.retainedDays` et `setRetainedDays.retainedDays` portent des propositions - un jour
+entier, ou un horaire `AAAA-MM-JJTHH:MM` - ; l'action `changePollSlots` et l'erreur
+`SLOT_HAS_VOTES` s'ajoutent. Voir
+[003 server-actions](../../003-choix-horaires/contracts/server-actions.md).
+
 ## Comptes
 
 | Action | Entrée | Succès | Erreurs | FR |

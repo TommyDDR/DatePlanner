@@ -1,5 +1,5 @@
 import { redirect } from 'next/navigation';
-import { todayInParis } from '@/lib/paris-day';
+import { parisClock } from '@/lib/slots';
 import { getSessionUser } from '@/server/auth/session';
 import { PollForm } from './poll-form';
 
@@ -16,7 +16,7 @@ export default async function NewPollPage() {
         Donnez un titre, proposez des jours, puis partagez le lien : chacun cochera ses disponibilités.
       </p>
       <div className="mt-10">
-        <PollForm today={todayInParis(new Date())} />
+        <PollForm clock={parisClock(new Date())} />
       </div>
     </section>
   );

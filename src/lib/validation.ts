@@ -34,7 +34,14 @@ export const RULE_MESSAGES: Record<RuleError, string> = {
   past_day: 'Un jour déjà passé ne peut pas être choisi.',
   no_day: 'Choisissez au moins un jour.',
   too_many_days: `Un sondage propose au plus ${POLL_LIMITS.maxDays} jours.`,
-  not_proposed: 'Un des jours choisis ne fait pas partie du sondage.',
+  not_proposed: 'Un des jours ou horaires choisis ne fait plus partie du sondage.',
+  invalid_slot: 'Un des horaires est invalide.',
+  unreal_time: 'Cette heure n’existe pas ce jour-là (changement d’heure).',
+  past_slot: 'Un horaire déjà passé ne peut pas être choisi.',
+  duplicate_slot: 'Ce jour propose déjà cet horaire.',
+  too_many_slots: `Un jour propose au plus ${POLL_LIMITS.maxSlotsPerDay} horaires.`,
+  invalid_duration: 'La durée va de 5 minutes à 24 heures.',
+  no_choice: 'Choisissez au moins un jour ou un horaire.',
 };
 
 /** Une règle de `poll-rules` branchée dans Zod, avec des messages propres au champ. */
@@ -57,6 +64,30 @@ export const publicIdSchema = z.string().regex(PUBLIC_ID_PATTERN, 'Sondage intro
 export const daySchema = z.string().regex(DAY_PATTERN, RULE_MESSAGES.invalid_day);
 /** Une liste de jours, bornée pour qu'une requête fabriquée ne pèse rien. */
 const daysSchema = z.array(daySchema).max(POLL_LIMITS.maxDays * 2, RULE_MESSAGES.too_many_days);
+
+/** Ce qu'un sondage peut porter de propositions, au plus : la borne des listes qui en parlent. */
+const MAX_CHOICES = POLL_LIMITS.maxDays * POLL_LIMITS.maxSlotsPerDay;
+
+/** Une proposition : un jour entier `AAAA-MM-JJ`, ou un horaire `AAAA-MM-JJTHH:MM` (spécification 003). */
+export const CHOICE_KEY_PATTERN = /^\d{4}-\d{2}-\d{2}(T\d{2}:\d{2})?$/;
+/** Un horaire tel que le créateur l'envoie : sa clé, puis `/minutes` s'il a une durée. */
+export const SLOT_SPEC_PATTERN = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(\/\d{1,4})?$/;
+/** La clé d'un horaire, sans durée. */
+export const SLOT_KEY_PATTERN = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}$/;
+
+/**
+ * Des propositions, sous le nom de champ historique `days` ou `retainedDays` :
+ * un jour entier s'y écrit comme avant, un horaire par sa clé.
+ */
+const choicesSchema = z
+  .array(z.string().regex(CHOICE_KEY_PATTERN, RULE_MESSAGES.invalid_day))
+  .max(MAX_CHOICES, RULE_MESSAGES.too_many_days);
+const slotSpecsSchema = z
+  .array(z.string().regex(SLOT_SPEC_PATTERN, RULE_MESSAGES.invalid_slot))
+  .max(MAX_CHOICES, RULE_MESSAGES.too_many_slots);
+const slotKeysSchema = z
+  .array(z.string().regex(SLOT_KEY_PATTERN, RULE_MESSAGES.invalid_slot))
+  .max(MAX_CHOICES, RULE_MESSAGES.too_many_slots);
 
 const emailSchema = rule(normalizeEmail, { required: 'Indiquez votre adresse email.' });
 const displayNameSchema = rule(normalizeDisplayName, {
@@ -130,6 +161,8 @@ export const createPollSchema = z.object({
   title: titleSchema,
   description: descriptionSchema,
   days: daysSchema,
+  /** Les horaires des jours qui en ont ; aucun : un sondage de jours entiers. */
+  slots: slotSpecsSchema.optional(),
   requireAccount: checkbox,
   notifyOwner: checkbox,
   multipleRetainedDays: checkbox,
@@ -145,6 +178,18 @@ export const updatePollDetailsSchema = z.object({
 /** Les jours à ajouter et ceux à retirer, envoyés ensemble par le calendrier du créateur. */
 export const changePollDaysSchema = z.object({ publicId: publicIdSchema, add: daysSchema, remove: daysSchema });
 
+/**
+ * Les horaires à ajouter, ceux à retirer et ceux dont la durée change, envoyés
+ * ensemble par l'éditeur du créateur. `durations` : l'horaire avec sa nouvelle
+ * durée, ou sans `/minutes` pour la lui retirer.
+ */
+export const changePollSlotsSchema = z.object({
+  publicId: publicIdSchema,
+  add: slotSpecsSchema,
+  remove: slotKeysSchema,
+  durations: slotSpecsSchema,
+});
+
 export const setPollOptionsSchema = z.object({
   publicId: publicIdSchema,
   requireAccount: checkbox.optional(),
@@ -153,8 +198,11 @@ export const setPollOptionsSchema = z.object({
   resultsBeforeVote: checkbox.optional(),
 });
 
-/** Les dates retenues, une par champ `retainedDays` ; aucune : clos sans date. */
-export const closePollSchema = z.object({ publicId: publicIdSchema, retainedDays: daysSchema });
+/**
+ * Les dates retenues, une par champ `retainedDays` : des propositions, un jour
+ * entier ou un horaire. Aucune : clos sans date.
+ */
+export const closePollSchema = z.object({ publicId: publicIdSchema, retainedDays: choicesSchema });
 
 export const setRetainedDaysSchema = closePollSchema;
 
@@ -174,7 +222,8 @@ export const markPollSeenSchema = z.object({ publicId: publicIdSchema, version: 
 
 export const submitResponseSchema = z.object({
   publicId: publicIdSchema,
-  days: daysSchema,
+  // Les propositions cochées : un jour entier, ou un horaire par sa clé.
+  days: choicesSchema,
   // Exigé sans session, refusé avec : le serveur tranche selon la session.
   pseudonym: z.string().max(500).optional(),
 });

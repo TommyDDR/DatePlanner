@@ -1,12 +1,18 @@
 import { POLL_LIMITS } from '@/config/limits';
+import { slotKey, type ChoiceKey } from '@/lib/slots';
 
 /**
- * Synthèse des votes d'un sondage - module PUR (FR-020, FR-021).
+ * Synthèse des votes d'un sondage - module PUR (FR-020, FR-021 ;
+ * spécification 003, FR-017 à FR-019).
  *
- * Qui a voté pour quel jour, tel que tout porteur du lien le voit : les
- * pastilles du calendrier, l'infobulle d'un jour, la liste « Meilleures
- * dates ». Une seule construction pour les trois : ils ne peuvent pas se
- * contredire.
+ * Qui a voté pour quoi, tel que tout porteur du lien le voit : les pastilles
+ * du calendrier, l'infobulle d'un jour, la liste « Meilleures dates ». Une
+ * seule construction pour les trois : ils ne peuvent pas se contredire.
+ *
+ * On vote pour une PROPOSITION : un jour entier, ou un horaire d'un jour. Un
+ * vote de jour entier donné à un jour qui a reçu des horaires vaut pour chacun
+ * d'eux (FR-025) : qui est disponible la journée l'est à toute heure de cette
+ * journée. Rien n'est réécrit pour cela, c'est ici que le vote est compté.
  */
 
 export type Voter = {
@@ -15,43 +21,101 @@ export type Voter = {
   account: boolean;
 };
 
-export type VoteRow = { day: string; name: string; account: boolean };
+/** Un vote : son jour, son horaire (minute de début) ou `null` pour le jour entier, son auteur. */
+export type VoteRow = { day: string; slot?: number | null; name: string; account: boolean };
 
-export type DayAvailability = { day: string; count: number; voters: Voter[] };
+/** Les horaires de chaque jour qui en a, en minutes de début. */
+export type SlotsByDay = ReadonlyMap<string, readonly number[]>;
+
+/** Les votes d'une proposition. `minute` : `null` pour un jour entier. */
+export type ChoiceAvailability = {
+  key: ChoiceKey;
+  day: string;
+  minute: number | null;
+  count: number;
+  voters: Voter[];
+};
+
+/** Les votes d'un horaire, dans l'infobulle de son jour. */
+export type SlotGroup = { minute: number; count: number; voters: Voter[] };
+
+/**
+ * Ce que le calendrier montre d'un jour. Jour entier : ses votes. Jour à
+ * horaires : `count` et `voters` sont ceux de son horaire le plus choisi - le
+ * nombre utile pour décider, aucun moment du jour ne réunissant davantage -,
+ * et `groups` détaille chaque horaire voté (FR-018).
+ */
+export type DayAvailability = { day: string; count: number; voters: Voter[]; groups?: SlotGroup[] };
+
+export type Availability = { choices: ChoiceAvailability[]; days: DayAvailability[] };
 
 const BY_NAME = new Intl.Collator('fr', { sensitivity: 'base' });
+const NO_SLOTS: SlotsByDay = new Map();
 
-/** Les jours ayant au moins un vote, dans l'ordre du calendrier, votants par ordre alphabétique. */
-export function buildAvailability(rows: readonly VoteRow[]): DayAvailability[] {
-  const byDay = new Map<string, Voter[]>();
-  for (const row of rows) {
-    const voters = byDay.get(row.day) ?? [];
-    voters.push({ name: row.name, account: row.account });
-    byDay.set(row.day, voters);
-  }
-  return [...byDay]
-    .sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))
-    .map(([day, voters]) => ({
-      day,
-      count: voters.length,
-      voters: voters.sort((a, b) => BY_NAME.compare(a.name, b.name)),
-    }));
-}
+const byText = (a: string, b: string) => (a < b ? -1 : a > b ? 1 : 0);
 
 /**
- * Les jours du plus voté au moins voté, pour la liste « Meilleures dates ».
- * À égalité, le plus proche d'abord : c'est celui qu'on aura à organiser en
- * premier.
+ * Les propositions et les jours ayant au moins un vote, dans l'ordre du
+ * calendrier, votants par ordre alphabétique.
  */
-export function byPopularity<T extends Pick<DayAvailability, 'day' | 'count'>>(availability: readonly T[]): T[] {
-  return [...availability].sort((a, b) => b.count - a.count || (a.day < b.day ? -1 : a.day > b.day ? 1 : 0));
+export function buildAvailability(rows: readonly VoteRow[], slotsByDay: SlotsByDay = NO_SLOTS): Availability {
+  const byChoice = new Map<ChoiceKey, ChoiceAvailability>();
+  const add = (day: string, minute: number | null, voter: Voter) => {
+    const key = minute === null ? day : slotKey(day, minute);
+    const choice = byChoice.get(key) ?? { key, day, minute, count: 0, voters: [] };
+    choice.voters.push(voter);
+    choice.count = choice.voters.length;
+    byChoice.set(key, choice);
+  };
+
+  for (const row of rows) {
+    const voter = { name: row.name, account: row.account };
+    const slots = slotsByDay.get(row.day) ?? [];
+    if (row.slot !== null && row.slot !== undefined) add(row.day, row.slot, voter);
+    // Vote de jour entier : le jour, ou chacun de ses horaires s'il en a.
+    else if (slots.length === 0) add(row.day, null, voter);
+    else for (const minute of slots) add(row.day, minute, voter);
+  }
+
+  const choices = [...byChoice.values()].sort((a, b) => byText(a.key, b.key));
+  for (const choice of choices) choice.voters.sort((a, b) => BY_NAME.compare(a.name, b.name));
+
+  const byDay = new Map<string, ChoiceAvailability[]>();
+  for (const choice of choices) byDay.set(choice.day, [...(byDay.get(choice.day) ?? []), choice]);
+  const days = [...byDay].map(([day, ofDay]): DayAvailability => {
+    const whole = ofDay.find((choice) => choice.minute === null);
+    if (whole) return { day, count: whole.count, voters: whole.voters };
+    // Le plus choisi ; à égalité, le plus tôt (les propositions sont triées).
+    const best = ofDay.reduce((top, choice) => (choice.count > top.count ? choice : top));
+    return {
+      day,
+      count: best.count,
+      voters: best.voters,
+      groups: ofDay.map(({ minute, count, voters }) => ({ minute: minute!, count, voters })),
+    };
+  });
+  return { choices, days };
+}
+
+/** Ce qui se classe : une proposition par sa clé, un jour par lui-même. */
+type Ranked = { count: number } & ({ key: string } | { day: string });
+
+const rankKey = (item: Ranked) => ('key' in item ? item.key : item.day);
+
+/**
+ * Les propositions de la plus votée à la moins votée, pour la liste
+ * « Meilleures dates ». À égalité, la plus proche d'abord - jour, puis
+ * heure - : c'est celle qu'on aura à organiser en premier.
+ */
+export function byPopularity<T extends Ranked>(availability: readonly T[]): T[] {
+  return [...availability].sort((a, b) => b.count - a.count || byText(rankKey(a), rankKey(b)));
 }
 
 /**
- * Les jours les plus votés, montrés d'emblée, et les autres, repliés
+ * Les propositions les plus votées, montrées d'emblée, et les autres, repliées
  * (décision 049) : un sondage de quarante jours ne déroule pas quarante lignes.
  */
-export function bestDays<T extends Pick<DayAvailability, 'day' | 'count'>>(
+export function bestDays<T extends Ranked>(
   availability: readonly T[],
   shown: number = POLL_LIMITS.bestDaysShown,
 ): { best: T[]; others: T[] } {

@@ -1,27 +1,45 @@
 'use client';
 
-import { useActionState, useState } from 'react';
+import { useActionState, useMemo, useState } from 'react';
 import { DatePicker, type MarkState } from '@/components/date-picker';
 import { FieldError, FormAlert, SubmitButton } from '@/components/form-parts';
+import { SlotEditor } from '@/components/slot-editor';
 import { POLL_LIMITS } from '@/config/limits';
-import { fieldError, keptText } from '@/lib/form-state';
+import { fieldError, keptText, type FormState } from '@/lib/form-state';
 import type { Marks } from '@/lib/date-picker';
+import type { ParisClock } from '@/lib/slots';
+import { countSlots, draftFromSpecs, EMPTY_SLOTS, keepDays, slotSpecs, type SlotsDraft } from '@/lib/slots-draft';
+import { plural } from '@/lib/text';
 import { createPollAction } from './actions';
 
 /** Un seul état : « proposé ». Chaque jour marqué part dans un champ `days`. */
 const PROPOSED: readonly MarkState[] = [{ label: 'proposé', plural: 'proposés', tone: 'fill', name: 'days' }];
 
-export function PollForm({ today }: { today: string }) {
+/** Les horaires qu'un refus du serveur a rendus avec le formulaire. */
+function keptSlots(state: FormState): SlotsDraft {
+  const slots = state?.values?.slots;
+  return Array.isArray(slots) ? draftFromSpecs(slots.filter((spec): spec is string => typeof spec === 'string')) : EMPTY_SLOTS;
+}
+
+export function PollForm({ clock }: { clock: ParisClock }) {
   const [state, action] = useActionState(createPollAction, null);
+  const today = clock.day;
   const [marks, setMarks] = useState<Marks>({});
   const [description, setDescription] = useState('');
-  const count = Object.keys(marks).length;
+  // Les horaires saisis ; après un refus du serveur, ceux qu'il a rendus.
+  const [typed, setTyped] = useState<{ from: FormState; slots: SlotsDraft }>({ from: null, slots: EMPTY_SLOTS });
+  const days = useMemo(() => Object.keys(marks).sort(), [marks]);
+  // Un jour retiré du calendrier emporte ses horaires.
+  const slots = keepDays(typed.from === state ? typed.slots : keptSlots(state), days);
+  const slotCount = countSlots(slots);
+  const count = days.length;
   const tooMany = count > POLL_LIMITS.maxDays;
 
   const errors = {
     title: fieldError(state, 'title'),
     description: fieldError(state, 'description'),
     days: fieldError(state, 'days'),
+    slots: fieldError(state, 'slots'),
   };
 
   return (
@@ -87,6 +105,40 @@ export function PollForm({ today }: { today: string }) {
           <p className="text-sm text-[var(--color-danger)]">Un sondage propose au plus {POLL_LIMITS.maxDays} jours.</p>
         ) : null}
         <FieldError id="jours-erreur" message={errors.days} />
+
+        {/*
+          Facultatif, et fermé tant qu'on ne l'ouvre pas : qui ne veut pas
+          d'horaires crée son sondage avec les gestes d'avant (spécification
+          003, FR-002). Un refus du serveur sur un horaire le rouvre.
+        */}
+        <details className="group" open={errors.slots ? true : undefined} data-testid="preciser-horaires">
+          <summary className="flex cursor-pointer list-none items-center gap-2 py-2 text-sm font-medium text-[var(--color-text-muted)] hover:text-[var(--color-text)] [&::-webkit-details-marker]:hidden">
+            <span aria-hidden="true" className="transition-transform group-open:rotate-90">
+              ›
+            </span>
+            Préciser des horaires (facultatif)
+            {slotCount > 0 ? <span className="label-tech">{plural(slotCount, 'horaire')}</span> : null}
+          </summary>
+          <div className="flex flex-col gap-2 pt-1">
+            <p className="text-sm text-[var(--color-text-subtle)]">
+              Un jour sans horaire reste une journée entière. La durée est facultative : l’heure de fin s’en déduit.
+            </p>
+            {days.length === 0 ? (
+              <p className="text-sm text-[var(--color-text-muted)]">Choisissez d’abord vos jours dans le calendrier.</p>
+            ) : (
+              <SlotEditor
+                days={days}
+                value={slots}
+                onChange={(next) => setTyped({ from: state, slots: next })}
+                clock={clock}
+              />
+            )}
+          </div>
+        </details>
+        {slotSpecs(slots).map((spec) => (
+          <input key={spec} type="hidden" name="slots" value={spec} />
+        ))}
+        <FieldError id="horaires-erreur" message={errors.slots} />
       </fieldset>
 
       <fieldset className="flex flex-col gap-3">

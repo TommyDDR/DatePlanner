@@ -4,6 +4,7 @@ import { prisma } from '@/server/db/client';
 import { createPollAction } from '@/app/nouveau/actions';
 import {
   changePollDaysAction,
+  changePollSlotsAction,
   closePollAction,
   deleteResponseAction,
   markPollSeenAction,
@@ -224,5 +225,41 @@ describe('du nouveau', () => {
     await markPollSeenAction(poll.publicId, 'hier');
     await markPollSeenAction('pas-un-sondage', new Date().toISOString());
     expect(await news(owner, poll.publicId)).toBe(true);
+  });
+});
+
+/** Un changement d'horaires est du nouveau pour les répondants (spécification 003, FR-027). */
+describe('horaires', () => {
+  it('signale aux répondants un horaire ajouté, une durée changée, un horaire retiré - pas au créateur', async () => {
+    const { owner, poll } = await seenPoll();
+    const bob = await createUser();
+    await respond(bob, poll.publicId);
+    await view(owner, poll.publicId);
+    const id = poll.publicId;
+    const slot = `${dayFromToday(4)}T19:00`;
+
+    const changes = [
+      () => changePollSlotsAction(null, form({ publicId: id, add: [slot] })),
+      () => changePollSlotsAction(null, form({ publicId: id, durations: [`${slot}/120`] })),
+      () => changePollSlotsAction(null, form({ publicId: id, remove: [slot] })),
+    ];
+    for (const change of changes) {
+      await view(bob, id);
+      await signIn(owner);
+      expect(await change()).toMatchObject({ done: true });
+      expect(await news(bob, id)).toBe(true);
+      expect(await news(owner, id)).toBe(false);
+    }
+  });
+
+  it('ne signale rien quand le changement est refusé', async () => {
+    const { owner, poll } = await seenPoll();
+    const bob = await createUser();
+    await respond(bob, poll.publicId);
+    await view(bob, poll.publicId);
+    await signIn(owner);
+    const state = await changePollSlotsAction(null, form({ publicId: poll.publicId, add: [`${dayFromToday(4)}T25:00`] }));
+    expect(state?.error).toMatchObject({ code: 'VALIDATION' });
+    expect(await news(bob, poll.publicId)).toBe(false);
   });
 });

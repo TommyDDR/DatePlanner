@@ -137,7 +137,7 @@ describe('titres et pseudos contenant du balisage', () => {
   it('s’affichent comme du texte dans la liste des disponibilités', async () => {
     const poll = await hostilePoll();
     const html = renderToStaticMarkup(
-      createElement(AvailabilityList, { availability: await getPollSynthesis(poll.id), retainedDays: [] }),
+      createElement(AvailabilityList, { availability: (await getPollSynthesis(poll.id)).choices, retained: [] }),
     );
     expectInert(html);
     expect(html).toContain('&lt;img src=x onerror=alert(1)&gt;');

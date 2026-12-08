@@ -166,7 +166,7 @@ function PollItem({ poll }: { poll: AdminPollRow }) {
           ) : (
             <span className="label-tech">Clos</span>
           )}
-          <RetainedDays days={poll.retainedDays} />
+          <RetainedDays retained={poll.retained} />
         </span>
       </div>
       <p className="text-sm [overflow-wrap:anywhere]">

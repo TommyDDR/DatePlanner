@@ -89,8 +89,24 @@ export const POLL_LIMITS = {
   votersShown: 20,
   /** « Meilleures dates » : les jours montrés d'emblée, les autres repliés (décision 049). */
   bestDaysShown: 5,
+  /**
+   * « Meilleures dates » : les lignes écrites en tout, repli compris. Au-delà,
+   * la liste dit combien il en reste : leurs votes se lisent au calendrier.
+   * Soixante jours à trois horaires feraient sinon cent quatre-vingts lignes,
+   * et la page ne tiendrait plus son délai (spécification 003, SC-009).
+   */
+  bestDaysListed: 60,
   /** « Meilleures dates » : les votants nommés sur la ligne d'un jour. */
   listVotersShown: 8,
+  /** Horaires d'un même jour, au plus (spécification 003, FR-004). */
+  maxSlotsPerDay: 8,
+  /** Durée d'un horaire, en minutes : de cinq minutes à vingt-quatre heures (FR-034). */
+  slotDurationMin: 5,
+  slotDurationMax: 1440,
+  /** Durées offertes d'une touche à qui précise un horaire, en minutes (FR-035). */
+  durationPresets: [30, 60, 90, 120, 180, 240],
+  /** « Horaires proposés » : les jours montrés d'emblée, les autres repliés. */
+  slotDaysShown: 7,
 } as const;
 
 /**
