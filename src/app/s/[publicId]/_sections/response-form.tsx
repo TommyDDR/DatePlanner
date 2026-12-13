@@ -1,7 +1,7 @@
 'use client';
 
 import Link from 'next/link';
-import { useActionState, useMemo, useState } from 'react';
+import { useActionState, useEffect, useMemo, useRef, useState } from 'react';
 import { DatePicker, type CellNote, type DayBadge, type MarkState } from '@/components/date-picker';
 import { FieldError, FormAlert, Honeypot, SubmitButton } from '@/components/form-parts';
 import { SlotChoices } from '@/components/slot-choices';
@@ -355,6 +355,22 @@ function AnswerForm({
 
   const pseudonymError = fieldError(state, 'pseudonym');
   const daysError = fieldError(state, 'days');
+
+  // Un envoi refusé ramène au premier champ en erreur : sur un téléphone, le
+  // nom est loin au-dessus du bouton, et son message passerait inaperçu.
+  const pseudonymRef = useRef<HTMLInputElement>(null);
+  const daysErrorRef = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    const smooth = !window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+    const behavior: ScrollBehavior = smooth ? 'smooth' : 'auto';
+    const field = fieldError(state, 'pseudonym') ? pseudonymRef.current : null;
+    if (field) {
+      field.focus({ preventScroll: true });
+      field.scrollIntoView({ block: 'center', behavior });
+    } else if (fieldError(state, 'days')) {
+      daysErrorRef.current?.scrollIntoView({ block: 'center', behavior });
+    }
+  }, [state]);
   const help = timed
     ? 'Cochez les jours et les horaires qui vous conviennent.'
     : 'Cochez les jours qui vous conviennent.';
@@ -385,6 +401,7 @@ function AnswerForm({
               Votre nom ou un pseudo
             </label>
             <input
+              ref={pseudonymRef}
               id="pseudonym"
               name="pseudonym"
               required
@@ -466,7 +483,9 @@ function AnswerForm({
             }
           />
           <SlotList days={slotDays}>{choices}</SlotList>
-          <FieldError id="jours-erreur" message={daysError} />
+          <div ref={daysErrorRef}>
+            <FieldError id="jours-erreur" message={daysError} />
+          </div>
         </fieldset>
 
         <div>
