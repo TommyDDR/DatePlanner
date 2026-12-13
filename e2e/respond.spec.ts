@@ -95,6 +95,26 @@ test('répondre sans compte, retrouver, modifier puis retirer sa réponse', asyn
   expect(await db.response.count()).toBe(0);
 });
 
+test('sur téléphone, un nom manquant ramène au champ du nom, à l’écran et prêt à la saisie', async ({ browser }) => {
+  const publicId = await createPoll();
+  const phone = await browser.newContext({ viewport: { width: 375, height: 640 }, hasTouch: true, isMobile: true });
+  const page = await phone.newPage();
+  await page.goto(`/s/${publicId}`);
+  await dayButton(page, dayFromToday(3)).tap();
+  await expect(dayButton(page, dayFromToday(3))).toHaveAttribute('data-mark', 'fill');
+
+  const submit = page.getByRole('button', { name: 'Valider ma réponse' });
+  await submit.scrollIntoViewIfNeeded();
+  const name = page.getByLabel('Votre nom ou un pseudo');
+  await expect(name).not.toBeInViewport();
+  await submit.tap();
+
+  await expect(page.getByText('Indiquez votre nom ou un pseudo.')).toBeVisible();
+  await expect(name).toBeFocused();
+  await expect(name).toBeInViewport();
+  await phone.close();
+});
+
 test('une tape au doigt choisit le jour même quand le clic arrive après coup, comme sur iPhone', async ({ page }) => {
   const publicId = await createPoll();
   await page.goto(`/s/${publicId}`);
