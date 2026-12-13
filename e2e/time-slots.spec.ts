@@ -344,11 +344,13 @@ test('répondre au clavier seul, puis au doigt', async ({ page, browser }) => {
 test('un glissé sur plusieurs jours coche tous leurs horaires', async ({ page }) => {
   const { publicId } = await seedPoll();
   await page.goto(`/s/${publicId}`);
-  const from = (await dayButton(page, FRIDAY).boundingBox())!;
-  const to = (await dayButton(page, SATURDAY).boundingBox())!;
-  await page.mouse.move(from.x + from.width / 2, from.y + from.height / 2);
+  // Selon la date du jour, la semaine visée tombe sous le bas de l'écran : des
+  // coordonnées lues d'avance n'y atteindraient rien. Survoler fait défiler
+  // jusqu'à la case, et attend qu'elle soit prête.
+  await dayButton(page, SATURDAY).hover();
+  await dayButton(page, FRIDAY).hover();
   await page.mouse.down();
-  await page.mouse.move(to.x + to.width / 2, to.y + to.height / 2, { steps: 5 });
+  await dayButton(page, SATURDAY).hover();
   await page.mouse.up();
   await expect(page.locator('input[name="days"]')).toHaveCount(3);
   await expect(dayButton(page, SATURDAY)).toHaveAttribute('data-note', '2/2');
